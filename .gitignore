@@ -27,3 +27,4 @@ build
 
 # TypeScript build info and declarations (tsc -b)
 .tsbuild/
+.vercel

@@ -25,7 +25,12 @@ Not wired yet. This records what's decided and the facts behind it.
 ## Decided: the factory's first slice (2026-12-18)
 
 - **Intake:** GitHub issues and PRs through `githubChannel`. Comments that mention `@climb-factory`, issues labelled `factory`, and failed CI on PRs all start a session. The channel is written (`agent/channels/github.ts`) but not live until a GitHub App exists and the agent is deployed.
-- **Sandbox:** local Docker first (`agent/sandbox.ts`, eve-git image + Bun, repo checked out at `/workspace`). Switch to Vercel Sandbox when deployed.
+- **Sandbox:** `DefaultSandbox` (`agent/sandbox.ts`). It is Docker locally, using the eve-git image. On Vercel it is a Vercel Sandbox from eve's base image, and `installCodeTooling` adds `gh`, because the eve-git image isn't in Vercel's registry. Both install Bun and check the repo out at `/workspace`.
+- **Deployed (2026-12-19):** Vercel project `landcar/eve-factory`, https://eve-factory-neon.vercel.app.
+  - `vercel.json` sets `bun install` and `bunx eve build`. Without it, the "Other" preset deploys an empty site.
+  - Deploy with `vercel deploy --prod`. `eve deploy` pulls Vercel's development env into `.env.local` and overwrites local secrets.
+  - The HTTP routes need the operator login (`EVE_OPERATOR_USER` / `EVE_OPERATOR_PASSWORD`, HTTP Basic). Local `eve dev` callers also get in.
+  - The project is connected to the GitHub repo, so every push builds a deployment, including the factory's own `factory/*` branches.
 - **Output:** draft PRs on `factory/*` branches only. Every approval rule is in `agent/lib/approval.ts`. Branch protection and a repo-scoped token are the real limits.
 - **Not used yet:** `decide` and `auto()` approvals, and eval judges. Their default models go through the AI Gateway.
 - See `docs/factory.md` for the capability map, what we took from Vercel's factory template, and the roadmap.
