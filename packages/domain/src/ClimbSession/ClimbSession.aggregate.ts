@@ -7,6 +7,7 @@ import { allows } from "../mayActFor.ts"
 import { NotYours } from "../NotYours.rejection.ts"
 import { AlreadyFinished } from "./AlreadyFinished.rejection.ts"
 import { ClimbSessionId } from "./ClimbSession.id.ts"
+import { ClimbSessionDeleted, DeleteClimbSession } from "./DeleteClimbSession.command.ts"
 import { ClimbSessionFinished, FinishClimbSession } from "./FinishClimbSession.command.ts"
 import { InvalidAttempts, LogProblem, ProblemLogged } from "./LogProblem.command.ts"
 import { NotStarted } from "./NotStarted.rejection.ts"
@@ -27,15 +28,20 @@ const Finished = Schema.TaggedStruct("Finished", {
   summary: SessionSummary,
 })
 
-const ClimbSessionState = Schema.Union([Schema.TaggedStruct("NotStarted", {}), Active, Finished])
+const Deleted = Schema.TaggedStruct("Deleted", { climberId: ClimberId })
+const ClimbSessionState = Schema.Union([Schema.TaggedStruct("NotStarted", {}), Active, Finished, Deleted])
 type ClimbSessionState = typeof ClimbSessionState.Type
 
-/** The active session, if the current actor may change it; otherwise the rejection. */
-const activeFor = Effect.fn(function* (s: ClimbSessionState) {
-  if (s._tag === "NotStarted") return yield* new NotStarted()
+const sessionFor = Effect.fn(function* (s: ClimbSessionState) {
+  if (s._tag === "NotStarted" || s._tag === "Deleted") return yield* new NotStarted()
   if (!allows(yield* CurrentActor, s.climberId)) return yield* new NotYours()
-  if (s._tag === "Finished") return yield* new AlreadyFinished()
   return s
+})
+
+const activeFor = Effect.fn(function* (s: ClimbSessionState) {
+  const session = yield* sessionFor(s)
+  if (session._tag === "Finished") return yield* new AlreadyFinished()
+  return session
 })
 
 const withProblem = (problems: ReadonlyArray<Problem>, problem: Problem): ReadonlyArray<Problem> =>
@@ -56,17 +62,24 @@ export class ClimbSession extends Domain.Aggregate("ClimbSession", {
       s._tag !== "Active" || s.problems.every((p) => attemptsProblem(p.outcome, p.attempts) === null),
   },
   transitions: {
-    AFinishedSessionStaysFinished: ({ before, after }) => before._tag !== "Finished" || after._tag === "Finished",
+    AFinishedSessionCanOnlyBeDeleted: ({ before, after }) =>
+      before._tag !== "Finished" || after._tag === "Finished" || after._tag === "Deleted",
+    ADeletedSessionStaysDeleted: ({ before, after }) => before._tag !== "Deleted" || after._tag === "Deleted",
     TheClimberNeverChanges: ({ before, after }) =>
       before._tag === "NotStarted" || (after._tag !== "NotStarted" && after.climberId === before.climberId),
   },
-  commands: [StartClimbSession, LogProblem, RemoveProblem, FinishClimbSession],
+  commands: [StartClimbSession, LogProblem, RemoveProblem, FinishClimbSession, DeleteClimbSession],
   keyOf: (command) => command.sessionId,
   decide: {
     StartClimbSession: Effect.fn(function* (s, cmd) {
       if (!allows(yield* CurrentActor, cmd.climberId)) return yield* new NotYours()
       if (s._tag !== "NotStarted") return yield* new AlreadyStarted()
       return [new ClimbSessionStarted({ climberId: cmd.climberId, plannedWorkout: cmd.plannedWorkout })]
+    }),
+
+    DeleteClimbSession: Effect.fn(function* (s) {
+      const session = yield* sessionFor(s)
+      return [new ClimbSessionDeleted({ climberId: session.climberId })]
     }),
 
     LogProblem: Effect.fn(function* (s, cmd) {
@@ -103,6 +116,8 @@ export class ClimbSession extends Domain.Aggregate("ClimbSession", {
       plannedWorkout: e.plannedWorkout,
       problems: [],
     }),
+    ClimbSessionDeleted: (s) =>
+      s._tag === "NotStarted" ? s : { _tag: "Deleted" as const, climberId: s.climberId },
     ProblemLogged: (s, e) =>
       s._tag === "Active" ? { ...s, problems: withProblem(s.problems, e.problem) } : s,
     ProblemRemoved: (s, e) =>

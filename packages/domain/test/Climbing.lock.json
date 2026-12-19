@@ -6,13 +6,17 @@
         "kind": "invariant",
         "source": "(s) =>\n      s._tag !== \"Active\" || s.problems.every((p) => attemptsProblem(p.outcome, p.attempts) === null)"
       },
-      "AFinishedSessionStaysFinished": {
-        "kind": "transition",
-        "source": "({ before, after }) => before._tag !== \"Finished\" || after._tag === \"Finished\""
-      },
       "TheClimberNeverChanges": {
         "kind": "transition",
         "source": "({ before, after }) =>\n      before._tag === \"NotStarted\" || (after._tag !== \"NotStarted\" && after.climberId === before.climberId)"
+      },
+      "AFinishedSessionCanOnlyBeDeleted": {
+        "kind": "transition",
+        "source": "({ before, after }) =>\n      before._tag !== \"Finished\" || after._tag === \"Finished\" || after._tag === \"Deleted\""
+      },
+      "ADeletedSessionStaysDeleted": {
+        "kind": "transition",
+        "source": "({ before, after }) => before._tag !== \"Deleted\" || after._tag === \"Deleted\""
       }
     },
     "TrainingPlan": {
@@ -30,10 +34,6 @@
         "kind": "invariant",
         "source": "(s) =>\n      s._tag !== \"Active\" || s.problems.every((p) => attemptsProblem(p.outcome, p.attempts) === null)"
       },
-      "ClimbSession.AFinishedSessionStaysFinished": {
-        "kind": "transition",
-        "source": "({ before, after }) => before._tag !== \"Finished\" || after._tag === \"Finished\""
-      },
       "ClimbSession.TheClimberNeverChanges": {
         "kind": "transition",
         "source": "({ before, after }) =>\n      before._tag === \"NotStarted\" || (after._tag !== \"NotStarted\" && after.climberId === before.climberId)"
@@ -49,6 +49,14 @@
       "Climbing.ASessionEndsWithASend": {
         "kind": "sometimes",
         "source": "(climbing) =>\n      climbing.ClimbSession.some(\n        (session) => session.state._tag === \"Finished\" && session.state.summary.sends > 0,\n      )"
+      },
+      "ClimbSession.AFinishedSessionCanOnlyBeDeleted": {
+        "kind": "transition",
+        "source": "({ before, after }) =>\n      before._tag !== \"Finished\" || after._tag === \"Finished\" || after._tag === \"Deleted\""
+      },
+      "ClimbSession.ADeletedSessionStaysDeleted": {
+        "kind": "transition",
+        "source": "({ before, after }) => before._tag !== \"Deleted\" || after._tag === \"Deleted\""
       }
     }
   }

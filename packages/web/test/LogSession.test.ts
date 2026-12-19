@@ -30,6 +30,29 @@ const Client = ClimberApi.layerClientInProcess.pipe(
 
 const sessionId = ClimbSessionId.make("s-1")
 
+for (const finished of [false, true]) {
+  it.live(`can cancel or confirm deletion of ${finished ? "a finished" : "an open"} session without a plan`, () =>
+    Effect.gen(function* () {
+      const client = yield* ClimberApi.Client
+      const climberId = ClimberId.make("me")
+      yield* client.StartClimbSession({ sessionId, climberId, plannedWorkout: null })
+      if (finished) yield* client.FinishClimbSession({ sessionId, rpe: 6, notes: null })
+      const play = yield* HtmlPlay.make(
+        App.pipe(Component.provide(ClimbingUI.layer.pipe(Layer.provide(Layer.succeed(ClimberApi.Client, client))))),
+        { climberId, seed: "test", today: "2027-01-05" },
+      )
+      const click = (name: string) => play.click(HtmlLocator.role("button", { name }))
+      if (finished) yield* click("Progress")
+      yield* click("Delete session")
+      yield* click("Cancel")
+      yield* click("Delete session")
+      yield* click("Confirm delete")
+      yield* play.expect(HtmlLocator.role("main")).toHaveText(finished ? /Finish a session to see/ : /Just log a session/)
+      yield* play.expect(HtmlLocator.role("status")).toHaveText("Session deleted.")
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(Client, TestHost.layer()))),
+  )
+}
+
 for (const grade of [null, "V10"] as const) {
   it.live(`shows ${grade ?? "—"} as the hardest send in Progress`, () =>
     Effect.gen(function* () {
