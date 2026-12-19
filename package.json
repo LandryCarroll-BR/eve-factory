@@ -15,7 +15,8 @@
     "destroy": "alchemy destroy",
     "agent:dev": "eve dev",
     "agent:ask": "eve remote connect --url http://127.0.0.1:2000 --print",
-    "agent:build": "eve build"
+    "agent:build": "eve build",
+    "agent:eval": "eve eval"
   },
   "engines": {
     "node": ">=24"

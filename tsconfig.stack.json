@@ -4,6 +4,7 @@
     "alchemy.run.ts",
     "test",
     "agent",
+    "evals",
     "vitest.config.ts"
   ],
   "compilerOptions": {

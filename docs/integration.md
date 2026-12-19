@@ -22,6 +22,14 @@ Not wired yet. This records what's decided and the facts behind it.
 - **Plans repeat by scheduling.** `CycleRollover` schedules `EndCycle` for each cycle's end date. `EndCycle` records `CycleEnded` and the next `CyclePlanned` in one commit.
 - **Deferred:** D1, a projection, and a paged session-history query. The dashboard view keeps the 20 latest sessions and 104 weeks of stats, which is enough for now.
 
+## Decided: the factory's first slice (2026-12-18)
+
+- **Intake:** GitHub issues and PRs through `githubChannel`. Comments that mention `@climb-factory`, issues labelled `factory`, and failed CI on PRs all start a session. The channel is written (`agent/channels/github.ts`) but not live until a GitHub App exists and the agent is deployed.
+- **Sandbox:** local Docker first (`agent/sandbox.ts`, eve-git image + Bun, repo checked out at `/workspace`). Switch to Vercel Sandbox when deployed.
+- **Output:** draft PRs on `factory/*` branches only. Every approval rule is in `agent/lib/approval.ts`. Branch protection and a repo-scoped token are the real limits.
+- **Not used yet:** `decide` and `auto()` approvals, and eval judges. Their default models go through the AI Gateway.
+- See `docs/factory.md` for the capability map, what we took from Vercel's factory template, and the roadmap.
+
 ## How the agent could reach the app (planned)
 
 - `Actor` already has `Agent` and `System` cases, and every command and view authorizes through `mayActFor`. A signed-in agent may act on any climber's data.
