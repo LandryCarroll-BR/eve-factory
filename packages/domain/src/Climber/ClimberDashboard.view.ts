@@ -92,9 +92,19 @@ export const DashboardState = Schema.Struct({
     }),
   ),
   recent: Schema.Array(SessionRow),
+  /** Backfill recent and recover weekly bests after a deletion. */
+  older: Schema.Array(SessionRow),
   weeks: Schema.Array(WeekStats),
 })
 export type DashboardState = typeof DashboardState.Type
+
+const sessionWeek = (row: typeof SessionRow.Type) => weekOf(DateTime.makeUnsafe(row.finishedAt))
+
+const sessionLists = (rows: ReadonlyArray<typeof SessionRow.Type>, weeks: ReadonlyArray<WeekStats>) => ({
+  recent: rows.slice(0, RECENT_SESSIONS),
+  older: rows.slice(RECENT_SESSIONS).filter((row) => weeks.length > 0 && sessionWeek(row) >= weeks[0]!.weekOf),
+  weeks,
+})
 
 /**
  * Everything the app's home screen shows for one climber: the training plan,
@@ -104,6 +114,7 @@ export type DashboardState = typeof DashboardState.Type
 export class ClimberDashboard extends Domain.View(
   "ClimberDashboard",
   {
+    version: 1,
     from: [ClimbSession, TrainingPlan],
     key: ClimberId,
     middleware: [SignedIn],
@@ -111,12 +122,13 @@ export class ClimberDashboard extends Domain.View(
     keyOf: {
       ClimbSessionStarted: ({ event }) => event.climberId,
       ClimbSessionFinished: ({ event }) => event.climberId,
+      ClimbSessionDeleted: ({ event }) => event.climberId,
       CyclePlanned: ({ event }) => event.climberId,
       NextCycleAdjusted: ({ source }) => source.id,
       TrainingPlanStopped: ({ source }) => source.id,
     },
     state: DashboardState,
-    initial: { plan: null, openSessions: [], recent: [], weeks: [] },
+    initial: { plan: null, openSessions: [], recent: [], older: [], weeks: [] },
     evolve: {
       ClimbSessionStarted: (d, e, { source, at }) => ({
         ...d,
@@ -128,7 +140,7 @@ export class ClimberDashboard extends Domain.View(
       ClimbSessionFinished: (d, e, { source, at }) => ({
         ...d,
         openSessions: d.openSessions.filter((s) => s.sessionId !== source.id),
-        recent: [
+        ...sessionLists([
           {
             sessionId: source.id,
             finishedAt: DateTime.toEpochMillis(at),
@@ -137,9 +149,21 @@ export class ClimberDashboard extends Domain.View(
             summary: e.summary,
           },
           ...d.recent,
-        ].slice(0, RECENT_SESSIONS),
-        weeks: addToWeek(d.weeks, weekOf(at), e.summary),
+          ...d.older,
+        ], addToWeek(d.weeks, weekOf(at), e.summary)),
       }),
+      ClimbSessionDeleted: (d, _, { source }) => {
+        const rows = [...d.recent, ...d.older]
+        const removed = rows.find((s) => s.sessionId === source.id)
+        if (!removed) return { ...d, openSessions: d.openSessions.filter((s) => s.sessionId !== source.id) }
+        const remaining = rows.filter((s) => s.sessionId !== source.id)
+        const week = sessionWeek(removed)
+        let weeks: ReadonlyArray<WeekStats> = d.weeks.filter((w) => w.weekOf !== week)
+        for (const row of remaining) {
+          if (sessionWeek(row) === week) weeks = addToWeek(weeks, week, row.summary)
+        }
+        return { ...d, ...sessionLists(remaining, weeks) }
+      },
       CyclePlanned: (d, e) => ({
         ...d,
         plan: { status: "Active" as const, current: e.cycle, next: e.cycle.settings },
