@@ -3,27 +3,30 @@ import { FACTORY_BRANCH_PREFIX } from "./checkout"
 // Reading raw GitHub webhook payloads for the channel's intake decisions
 // (agent/channels/github.ts). Kept here so they can be tested.
 
-/** Label names from the raw `issues` webhook payload (`issue.labels[].name`). */
-export const issueLabels = (raw: unknown): Array<string> => {
-  const issue = typeof raw === "object" && raw !== null ? (raw as { issue?: unknown }).issue : undefined
-  const labels = typeof issue === "object" && issue !== null ? (issue as { labels?: unknown }).labels : undefined
-  if (!Array.isArray(labels)) return []
-  return labels.flatMap((label: unknown) => {
-    const name = typeof label === "object" && label !== null ? (label as { name?: unknown }).name : undefined
-    return typeof name === "string" ? [name] : []
-  })
-}
-
 const asRecord = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>) : undefined
 
 /**
- * Whether a `check_suite` webhook payload ran on one of the factory's own
- * branches in this repository: `check_suite.head_branch` starts with
- * `factory/`, and no listed pull request comes from another repository.
+ * Label names on an issue event. eve's `issue.raw` is the webhook's `issue`
+ * object, not the whole payload, so the labels are at `raw.labels[].name`.
  */
-export const isFactoryCheckSuite = (raw: unknown): boolean => {
-  const suite = asRecord(asRecord(raw)?.check_suite)
+export const issueLabels = (rawIssue: unknown): Array<string> => {
+  const labels = asRecord(rawIssue)?.labels
+  if (!Array.isArray(labels)) return []
+  return labels.flatMap((label: unknown) => {
+    const name = asRecord(label)?.name
+    return typeof name === "string" ? [name] : []
+  })
+}
+
+/**
+ * Whether a check suite ran on one of the factory's own branches in this
+ * repository. eve's `suite.raw` is the webhook's `check_suite` object, not the
+ * whole payload: `raw.head_branch` must start with `factory/`, and no listed
+ * pull request may come from another repository.
+ */
+export const isFactoryCheckSuite = (rawSuite: unknown): boolean => {
+  const suite = asRecord(rawSuite)
   const branch = suite?.head_branch
   if (typeof branch !== "string" || !branch.startsWith(FACTORY_BRANCH_PREFIX)) return false
   const pullRequests = Array.isArray(suite?.pull_requests) ? suite.pull_requests : []

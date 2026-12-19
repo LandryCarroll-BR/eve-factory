@@ -70,7 +70,7 @@ These rules catch mistakes. The real guarantees have to live on GitHub:
 `agent/channels/github.ts` starts a turn from GitHub in three ways:
 
 - **A mention:** a comment containing `@climb-factory`, from an owner, member or collaborator. The turn is attended and runs as that person.
-- **An issue:** an issue opened or labelled `factory`. The turn is unattended.
+- **An issue:** the `factory` label on an issue, added later or when the issue is opened. The channel answers the `labeled` event only, so one issue starts one run. The turn is unattended.
 - **Red CI:** a GitHub Actions check suite that fails on a `factory/*` branch of this repository. The turn is unattended and loads `ci-triage`. Red CI on anyone else's branch, or on a fork, starts nothing, so the factory never pushes to a branch it doesn't own.
 
 **Why the channel does its own checkout.** eve's built-in `turn.started` handler checks the repo out and also replaces the sandbox's network policy with `{ "*": [], "github.com": <App token>, "codeload.github.com": <App token> }` (`eve/dist/src/channels/github/checkout.js`). That opens every host and drops `GH_TOKEN` on `api.github.com`, so `gh pr create` would fail. Our handler does two things:
@@ -80,6 +80,8 @@ These rules catch mistakes. The real guarantees have to live on GitHub:
   - A `factory/*` head is checked out as a branch, so a fix pushes straight to the PR.
   - Any other head is checked out detached, read-only by intent.
   - Nothing changes while the working tree is dirty, so a later turn in the same session keeps its work.
+
+**What the hooks see.** eve's `issue.raw` is the webhook's `issue` object, and a CI event's `raw` is its `check_suite` object, not the whole payload. Comments are the same: `comment.raw` is the comment. `agent/lib/intake.ts` reads them that way.
 
 **Who writes what.** The App receives webhooks and posts comments and reactions. Branches and PRs are pushed and opened with `GH_TOKEN`, which is limited to this repository. The App therefore needs no write access to code.
 

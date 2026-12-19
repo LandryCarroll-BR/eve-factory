@@ -13,7 +13,8 @@ import { isTrustedAssociation, mentionsBot, stampAutonomous, stampTrusted } from
 // - `@climb-factory` in a comment by an owner, member or collaborator starts or
 //   continues a session as that person. The repo is public, so everyone else
 //   is ignored: eve's default dispatches any mention.
-// - An issue opened or labelled with `factory` starts an unattended run.
+// - The `factory` label on an issue (added later or when it is opened) starts
+//   an unattended run.
 // - A failed GitHub Actions check suite on a factory/* pull request starts an
 //   unattended CI triage. Red CI on anyone else's branch is theirs to fix.
 // Unattended runs act as a fixed principal, not the person who labelled the
@@ -28,9 +29,13 @@ export default githubChannel({
       ? { auth: stampTrusted(defaultGitHubAuth(ctx)) }
       : null,
   onIssue: (ctx, issue) => {
+    // Only `labeled`: GitHub sends it both when the label is added later and
+    // when an issue is opened with it, alongside `opened`. Answering both would
+    // start two runs for one issue. The hook sees only the issue, not which
+    // label was added, so adding another label to a `factory` issue dispatches
+    // again.
     const labelled = issueLabels(issue.raw).includes(FACTORY_LABEL)
-    const relevant = issue.action === "opened" || issue.action === "labeled"
-    return relevant && labelled
+    return issue.action === "labeled" && labelled
       ? {
           auth: stampAutonomous(defaultGitHubAuth(ctx), issue.issueNumber),
           context: [
