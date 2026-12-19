@@ -5,6 +5,7 @@
     "test",
     "agent",
     "evals",
+    "scripts",
     "vitest.config.ts"
   ],
   "compilerOptions": {

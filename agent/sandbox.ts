@@ -1,6 +1,6 @@
 import { DefaultSandbox, defineSandbox, type SandboxSession } from "eve/sandbox"
 import { DEFAULT_EVE_GIT_SANDBOX_IMAGE } from "eve/sandbox/docker"
-import { installCodeTooling } from "eve/extensions/code/sandbox"
+import { authenticateGitHub, installCodeTooling } from "eve/extensions/code/sandbox"
 
 // The factory works on a checkout of this repository. It is checked out into
 // the workspace root (/workspace) itself, so the code extension finds AGENTS.md
@@ -50,10 +50,17 @@ export const environment = DefaultSandbox.environment({
   },
 })
 
-// Per session: refresh the checkout of the base branch, install, and sign `gh`
-// in. Safe to repeat. `GH_TOKEN` is a fine-grained token for this repository
-// only (contents + pull requests). It is passed per command and kept out of
-// `environment.env`, which would bake it into the template image.
+// Per session: refresh the checkout of the base branch, install, and give `git`
+// and `gh` the factory's GitHub token. Safe to repeat. `GH_TOKEN` is a
+// fine-grained token for this repository only (contents + pull requests). It is
+// never put in `environment.env`, which would bake it into the template.
+// - On Vercel, firewall delivery: the token never enters the sandbox; the
+//   firewall adds it as an Authorization header on github.com and
+//   api.github.com, and all other egress stays open.
+// - In Docker (local), which can't inject headers, command delivery writes it
+//   to git config and the `gh` wrapper's env file inside the container.
+// Don't `gh auth login`: eve's `gh` wrapper sets a placeholder GH_TOKEN, which
+// makes `gh auth login` refuse.
 export default defineSandbox(async () => {
   const sandbox = await environment.open()
   const base = process.env.FACTORY_BASE_BRANCH ?? "main"
@@ -69,11 +76,10 @@ export default defineSandbox(async () => {
   )
   const token = process.env.GH_TOKEN
   if (token) {
-    await run(
-      sandbox,
-      'printf %s "$FACTORY_GH_TOKEN" | gh auth login --with-token && gh auth setup-git',
-      { FACTORY_GH_TOKEN: token },
-    )
+    await authenticateGitHub(sandbox, {
+      token,
+      delivery: process.env.VERCEL ? "firewall" : "command",
+    })
   }
   return sandbox
 })
