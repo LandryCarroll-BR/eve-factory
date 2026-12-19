@@ -15,7 +15,12 @@
     "noImplicitOverride": true,
     "skipLibCheck": true,
     "types": ["bun"],
-    "plugins": [{ "name": "@effect/language-service" }]
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "allowedUnstableApis": ["@effect/vitest"]
+      }
+    ]
   },
-  "include": ["alchemy.run.ts", "src", "test"]
+  "include": ["alchemy.run.ts", "src", "test", "agent"]
 }
