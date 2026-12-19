@@ -19,6 +19,7 @@
         "zod": "^4.6.7",
       },
       "devDependencies": {
+        "@ai-sdk/openai": "^4",
         "@alchemy.run/frontend-frameworks": "^2.0.0-beta.88",
         "@cloudflare/workers-types": "^5.20261217.1",
         "@effect/tsgo": "0.78.0",
@@ -72,6 +73,8 @@
   },
   "packages": {
     "@ai-sdk/gateway": ["@ai-sdk/gateway@4.0.176", "", { "dependencies": { "@ai-sdk/provider": "4.0.43", "@ai-sdk/provider-utils": "5.0.96", "@vercel/oidc": "6.0.4" }, "peerDependencies": { "zod": "^3.25.76 || ^4.1.8" } }, "sha512-Z2lARnYzucflgIe3i3GT3XxhKbqgiU/J4u8H0YZujcFEinDbxNYENKBbQZTvUlThDuW5A8VLadaE6K78h2U8Rg=="],
+
+    "@ai-sdk/openai": ["@ai-sdk/openai@4.0.141", "", { "dependencies": { "@ai-sdk/provider": "4.0.43", "@ai-sdk/provider-utils": "5.0.96" }, "peerDependencies": { "zod": "^3.25.76 || ^4.1.8" } }, "sha512-Oh/jFnxa+fnmUE31w4chXuFZdPXYjMWFRHiWMIem4ZGPdGcvXJhZ8j0T8SWH7piUiZgfogQltXr2zl0G4AOXiw=="],
 
     "@ai-sdk/provider": ["@ai-sdk/provider@4.0.43", "", { "dependencies": { "json-schema": "^0.4.0" } }, "sha512-DjOYOdZ3dzi5aexmgNpea2TXVOCFqgnfpMmOovSzo8QOXwVLHI4PiG6Xm6YPL283bcPzJ/lfv1QTtdD0HnzTmg=="],
 

@@ -17,7 +17,8 @@
     "agent:dev": "eve dev",
     "agent:ask": "eve remote connect --url http://127.0.0.1:2000 --print",
     "agent:build": "eve build",
-    "agent:eval": "eve eval"
+    "agent:eval": "eve eval",
+    "discovery": "bun scripts/check-discovery.ts"
   },
   "engines": {
     "node": ">=24"
@@ -43,6 +44,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@ai-sdk/openai": "^4",
     "@alchemy.run/frontend-frameworks": "^2.0.0-beta.88",
     "@cloudflare/workers-types": "^5.20261217.1",
     "@effect/tsgo": "0.78.0",

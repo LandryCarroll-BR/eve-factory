@@ -1,8 +1,11 @@
+import { openai } from "@ai-sdk/openai"
 import { defineEvalConfig } from "eve/evals"
 
-// No `judge`: its default model goes through the Vercel AI Gateway, which we
-// don't use. Grade with scoped assertions instead.
+// The judge (`t.judge`) calls OpenAI directly with OPENAI_API_KEY. Its default,
+// `typesafe-ai/jev`, goes through the Vercel AI Gateway, which we don't use.
+// It has to be a decision model (`openai.decisionModel`), not a language model.
 export default defineEvalConfig({
+  judge: { model: openai.decisionModel("gpt-6.3-astra") },
   maxConcurrency: 1,
   timeoutMs: 15 * 60_000,
 })

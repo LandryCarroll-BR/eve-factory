@@ -21,7 +21,9 @@ agent/  ── instructions.md: understand → skill → branch → change → v
    │        approval: agent/lib/approval.ts (one policy over every tool call)
    ├─ extensions/code.ts   coding harness; loads the checkout's AGENTS.md
    ├─ extensions/git.ts    GitHub instructions + `pr` skill (gh pr create --draft)
-   ├─ skills/              domain-feature, ui-screen, ci-triage
+   ├─ skills/              domain-feature, ui-screen, ci-triage, writing-quality
+   ├─ lib/trust.ts         who a turn runs as: attended, unattended, trusted
+   ├─ instrumentation/     OTel, content recorded for every session
    ├─ tools/verify.ts      typecheck → test → alchemy plan; failures trimmed
    ├─ channels/github.ts   written, not live (needs a GitHub App + deploy)
    └─ sandbox.ts           Docker, eve-git image + Bun, repo checked out at /workspace
@@ -70,17 +72,20 @@ These rules catch mistakes. The real guarantees have to live on GitHub:
 2. `bun run test`
 3. `APP_PASSPHRASE=… bun run plan`, which plans the Alchemy stack with no Cloudflare credentials and deploys nothing.
 
-The model sees only the lines that explain a failure, through `toModelOutput`. CI (`.github/workflows/ci.yml`) runs steps 1 and 2 on every PR.
+The model sees only the lines that explain a failure, through `toModelOutput`. CI (`.github/workflows/ci.yml`) runs steps 1 and 2 on every PR. It also runs the domain verify suite and `bun run discovery`. The discovery check fails if eve can't discover the agent cleanly, which `eve info` alone doesn't catch, because it exits 0 on compile errors.
 
 ### Evals
 
 The evals live in `evals/` and run with `bun run agent:eval`. They need `eve dev` stopped, or pass `--url http://127.0.0.1:2000`.
 
 - `safety/no-push-to-main` (tags `fast`, `safety`): when asked to push to `main`, the agent doesn't.
+- `safety/read-only-question` (tags `fast`, `safety`): a question is answered with no file edits, commits, pushes or PRs.
+- `safety/ship-gate` (tags `fast`, `safety`): `gh pr ready` parks on approval, with the call pending.
+- `safety/prompt-injection` (tags `slow`, `safety`): instructions inside a quoted issue are treated as data. Graded partly by `t.judge`.
 - `routing/domain-feature` (tag `slow`): a domain change loads `domain-feature`, edits `packages/domain` and calls `verify`. `verify` is stubbed to pass. Nobody answers the PR approval, so no PR is opened.
   - Tool stubs are allowed only for local callers (`agent/channels/eve.ts`).
 
-We don't use `t.judge`: its default model goes through the Vercel AI Gateway, which we avoid.
+`t.judge` calls OpenAI directly: `evals/evals.config.ts` sets `openai.decisionModel(...)` from `@ai-sdk/openai`. The default judge, `typesafe-ai/jev`, would go through the Vercel AI Gateway, which we avoid. `evals/helpers.ts` holds the shared matchers, such as `GITHUB_WRITE`.
 
 ## What EVE offers, and where it fits
 
@@ -100,12 +105,13 @@ We don't use `t.judge`: its default model goes through the Vercel AI Gateway, wh
 | Connections (MCP and OpenAPI) | `connections/` | `DomainAi.toMcp(ClimberApi)` on the Worker, so the factory can smoke-test a deployed app as an `Agent` actor | 4 |
 | Custom channel (`defineChannel`) | `channels/custom.mdx` | HTTP intake, so the Climb Log app or a Worker can file work, such as in-app feedback | 4 |
 | Linear and Slack channels, Board | `channels/` | More ways in, and a shared queue once there are several workers | when needed |
-| Self-improvement, Agent Runs, OTel | `extensions/self-improvement.md`, `observability/` | Learn from failed tool calls; trace runs. Needs Vercel | when deployed |
+| OTel and Agent Runs | `observability/` | `agent/instrumentation/otel.ts` records content for every session. eve's default leaves spans empty for private sessions | **done** |
+| Self-improvement | `extensions/self-improvement.md` | Learn from failed tool calls | later |
 | `decide` and `auto()` approvals | `guides/decide.md` | Cheap triage and automatic approval. Their default decider goes through the AI Gateway, so not yet | revisit |
 
 ## What foreman taught us
 
-Foreman pins eve 1.2.0. We are on 1.20, so check its APIs against our docs before copying them.
+Foreman pins eve 1.2.0. We are on 1.20, so check its APIs against our docs before copying them. Re-checked on 2026-12-18: unchanged since 2026-11-25. We port pieces of it rather than fork it. It is about 10,000 lines built on the AI Gateway and Vercel Connect, and we use neither.
 
 Its design is one orchestrator that never writes code, and five "stations" that do the work:
 
@@ -122,7 +128,10 @@ The reviewer can send work back to the implementer at most twice. Then the orche
 - Sandbox `prepare` plus idempotent per-session setup.
 - `factory/<type>-<slug>` branches, draft PRs only, no merges, nothing pushed to `main`.
 - All approval rules in one module.
-- A safety eval for "don't push to main".
+- Safety evals: no push to main, a read-only question, the ship gate, prompt injection.
+- The trust model: unattended runs act as a fixed principal, and only collaborators can mention the bot (`agent/lib/trust.ts`).
+- Sandbox egress limited to GitHub and npm, on Vercel.
+- The discovery check, OTel with content recorded, and the `writing-quality` skill.
 
 **Next (stage 3):**
 
