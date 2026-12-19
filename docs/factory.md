@@ -149,7 +149,7 @@ The reviewer can send work back to the implementer at most twice. Then the orche
 
 ## Roadmap
 
-1. **Single agent, local.** Done: Docker sandbox, code and git extensions, skills, `verify`, approvals, CI, evals.
+1. **Single agent.** Done: sandbox (Docker locally, Vercel Sandbox when deployed), code and git extensions, skills, `verify`, approvals, CI, evals. Deployed to https://eve-factory-neon.vercel.app on 2026-12-19. There, `verify` passes in the cloud sandbox in about 16 seconds.
 2. **GitHub intake.**
    - Push this work to `main` so the factory's checkout has the monorepo.
    - Protect `main`.
@@ -172,4 +172,8 @@ bun run agent:build          # also builds the Docker sandbox template (Docker m
 bun run agent:dev            # TUI on :2000
 bun run agent:ask "Add an optional wall angle to logged problems, with a Story"
 bun run agent:eval -- --tag fast   # or: bunx eve eval --url http://127.0.0.1:2000 while eve dev runs
+
+# Deployed (ask before deploying):
+vercel deploy --prod               # not `eve deploy`, which overwrites .env.local
+bunx eve remote connect --url "https://$EVE_OPERATOR_USER:$EVE_OPERATOR_PASSWORD@eve-factory-neon.vercel.app"
 ```
