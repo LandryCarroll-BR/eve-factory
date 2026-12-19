@@ -104,7 +104,7 @@ The `factory` label must exist in the repository. `ci-triage` reads Actions logs
 2. `bun run test`
 3. `APP_PASSPHRASE=… bun run plan`, which plans the Alchemy stack with no Cloudflare credentials and deploys nothing.
 
-The model sees only the lines that explain a failure, through `toModelOutput`. CI (`.github/workflows/ci.yml`) runs steps 1 and 2 on every PR. It also runs the domain verify suite and `bun run discovery`. The discovery check fails if eve can't discover the agent cleanly, which `eve info` alone doesn't catch, because it exits 0 on compile errors.
+The model sees only the lines that explain a failure, through `toModelOutput`. CI (`.github/workflows/ci.yml`) runs steps 1 and 2 on every PR. It also runs `bun run discovery`. The domain verify suite runs in its own workflow (`.github/workflows/verify.yml`) on pushes to main and on demand, so it doesn't block PRs. The discovery check fails if eve can't discover the agent cleanly, which `eve info` alone doesn't catch, because it exits 0 on compile errors.
 
 ### Evals
 
