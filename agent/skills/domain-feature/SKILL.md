@@ -28,8 +28,8 @@ For Effect patterns, run `effect-solutions show <topic>` if it is installed. Oth
    - The domain imports only `@alchemy.run/domain` and `effect`.
 4. **Register it.** Wire new blocks into `Climbing.model.ts`, and into `ClimberApi.api.ts` if clients call them.
 5. **Follow the change outward.** If the Api changed, check `packages/server/test/ClimberApi.test.ts`. If the UI shows the data, load the `ui-screen` skill.
-6. **Run `verify`** until it passes, then open a draft pull request.
+6. **Run `verify`** until it passes, then commit and push the branch.
 
 ## Keep it small
 
-Make the smallest change that helps the climber. Don't refactor neighbouring blocks while you're there. Write that refactor up in the PR description instead.
+Make the smallest change that helps the climber. Don't refactor neighbouring blocks while you're there. Mention that refactor in your `notes` instead, for the PR description.

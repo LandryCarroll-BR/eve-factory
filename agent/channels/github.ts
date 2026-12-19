@@ -54,7 +54,7 @@ export default githubChannel({
       ? {
           auth: stampAutonomous(defaultGitHubAuth(ctx), pullRequest),
           context: [
-            `CI failed on PR #${pullRequest}: check suite ${suite.checkSuiteId} at ${suite.headSha}. This run is unattended. Load the ci-triage skill.`,
+            `CI failed on PR #${pullRequest}: check suite ${suite.checkSuiteId} at ${suite.headSha}. This run is unattended. Fix it with run_pipeline on the PR's branch, using the ci-triage skill.`,
           ],
         }
       : null

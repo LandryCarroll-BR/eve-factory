@@ -23,6 +23,10 @@ const FORBIDDEN: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bgit\s+push\b[^\n;&|]*\s(--force\b|-f\b|--force-with-lease\b|\+)/, "Never force-push."],
   [/\bgit\s+push\b[^\n;&|]*\b(main|master)\b/, "Never push to main; push a factory/ branch and open a draft PR."],
   [/\bgit\s+push\b[^\n;&|]*\s--delete\b/, "Never delete remote branches."],
+  [
+    /\bbun\s+run\s+verify\b/,
+    "Call the `verify` tool instead: it runs the domain rules check once, and only when packages/domain changed.",
+  ],
 ]
 
 /** Commands a person approves first. */
@@ -73,4 +77,37 @@ export const factoryApproval: ApprovalPolicy = (ctx) => {
   }
 
   return undefined
+}
+
+// Station policies (agent/subagents/*). A declared subagent inherits nothing
+// from the root, so each station's agent.ts sets one of these. Auth travels
+// with each message, so `isAutonomous` sees the same caller as the root.
+
+/** Commands that change the repository or GitHub; read-only stations never run them. */
+const WRITES =
+  /\bgit\s+(commit|push|merge|rebase|reset|checkout\s+-[bB]|switch\s+-c|branch\s+-[dDmM]|tag|stash)\b|\bgh\s+(pr|issue|release|repo|api)\s+(create|edit|close|merge|ready|comment|review|delete|-X)\b|\bgh\s+api\b[^\n]*\s(-X|--method)\s*(POST|PUT|PATCH|DELETE)\b/
+
+const READ_ONLY = "This station is read-only: it reads the checkout and reports back. The implementer makes changes."
+
+/**
+ * Analyst and reviewer: no file edits, no commits, pushes or GitHub writes.
+ * Their `write_file` and `edit_file` tools are also removed; this catches bash.
+ * `git worktree add` and `git fetch` stay allowed: the reviewer needs them.
+ */
+export const readOnlyApproval: ApprovalPolicy = (ctx) => {
+  const { toolName, toolInput } = ctx
+  if (toolName === "write_file" || toolName === "edit_file") return { type: "denied", reason: READ_ONLY }
+  if (toolName === "bash") {
+    const command = inputString(toolInput, "command") ?? ""
+    if (WRITES.test(command)) return { type: "denied", reason: READ_ONLY }
+  }
+  return factoryApproval(ctx)
+}
+
+/** Implementer: the factory's rules, but pull requests are the orchestrator's to open. */
+export const implementerApproval: ApprovalPolicy = (ctx) => {
+  if (ctx.toolName === "bash" && PR_CREATE.test(inputString(ctx.toolInput, "command") ?? "")) {
+    return { type: "denied", reason: "Push the branch and stop: the orchestrator opens the pull request." }
+  }
+  return factoryApproval(ctx)
 }

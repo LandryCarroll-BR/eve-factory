@@ -1,8 +1,14 @@
 name: Verify
 
-# Alchemy Domain Verify over packages/domain/test/*.verify.test.ts. Kept out of
-# the required `check` job (ci.yml) so it doesn't block PRs to main.
+# Alchemy Domain Verify over packages/domain/test/*.verify.test.ts (about a
+# minute). Under CI it fails when a rule is weakened or a new rule isn't in
+# test/Climbing.lock.json. On a PR it runs only when the domain could change:
+# the job always starts and skips its steps otherwise, so it can be a required
+# check without blocking other PRs. Pushes to main and manual runs always check.
+# Keep the paths in step with DOMAIN_PATH in agent/tools/verify.ts.
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
@@ -15,11 +21,30 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+        with:
+          fetch-depth: 0
+      - name: Did the domain change?
+        id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "domain=true" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "$BASE"...HEAD | grep -qE '^(packages/domain/|bun\.lock$)'; then
+            echo "domain=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "domain=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing under packages/domain changed: skipping Verify."
+          fi
+      - if: steps.scope.outputs.domain == 'true'
+        uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
-      - uses: oven-sh/setup-bun@v2
+      - if: steps.scope.outputs.domain == 'true'
+        uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.3.12
-      - run: bun install --frozen-lockfile
-      - run: bun run verify
+      - if: steps.scope.outputs.domain == 'true'
+        run: bun install --frozen-lockfile
+      - if: steps.scope.outputs.domain == 'true'
+        run: bun run verify
