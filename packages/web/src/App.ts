@@ -2,7 +2,7 @@ import type { DashboardState } from "@climb/domain/Climber/ClimberDashboard.view
 import { ClimberId } from "@climb/domain/Climber/Climber.id"
 import { ClimbSessionId } from "@climb/domain/ClimbSession/ClimbSession.id"
 import { PlannedWorkout } from "@climb/domain/ClimbSession/PlannedWorkout"
-import { GRADES, Grade, gradeIndex } from "@climb/domain/Grade"
+import { GRADES, Grade, gradeIndex, hardest } from "@climb/domain/Grade"
 import { type Cycle, dayOf, type Week, WORKOUTS, weekOn } from "@climb/domain/Training/Periodization"
 import * as Option from "effect/Option"
 import * as AsyncResult from "effect/reactivity/AsyncResult"
@@ -203,8 +203,13 @@ const progressView = (h: H, dashboard: Dashboard) => {
   const top = Math.max(1, ...weeks.map((w) => (w.hardestSend === null ? 0 : gradeIndex(w.hardestSend))))
   const sendsTop = Math.max(1, ...weeks.map((w) => w.sends))
   const totals = dashboard.weeks.reduce(
-    (t, w) => ({ sessions: t.sessions + w.sessions, sends: t.sends + w.sends, flashes: t.flashes + w.flashes }),
-    { sessions: 0, sends: 0, flashes: 0 },
+    (t, w) => ({
+      sessions: t.sessions + w.sessions,
+      sends: t.sends + w.sends,
+      flashes: t.flashes + w.flashes,
+      hardestSend: hardest(t.hardestSend, w.hardestSend),
+    }),
+    { sessions: 0, sends: 0, flashes: 0, hardestSend: null as Grade | null },
   )
   const bars = (label: string, value: (w: (typeof weeks)[number]) => number, text: (w: (typeof weeks)[number]) => string, max: number) =>
     h.div.class("card stack").children(
@@ -225,10 +230,11 @@ const progressView = (h: H, dashboard: Dashboard) => {
       ),
     )
   return h.div.class("stack").children(
-    h.div.class("card stats").children(
+    h.div.class("card stats").style({ gridTemplateColumns: "repeat(2, 1fr)" }).children(
       h.div(h.strong(String(totals.sessions)), h.span.class("muted").children("sessions")),
       h.div(h.strong(String(totals.sends)), h.span.class("muted").children("sends")),
       h.div(h.strong(String(totals.flashes)), h.span.class("muted").children("flashes")),
+      h.div(h.strong(totals.hardestSend ?? "—"), h.span.class("muted").children("hardest")),
     ),
     bars("Hardest send", (w) => (w.hardestSend === null ? 0 : gradeIndex(w.hardestSend)), (w) => w.hardestSend ?? "—", top),
     bars("Sends", (w) => w.sends, (w) => String(w.sends), sendsTop),
