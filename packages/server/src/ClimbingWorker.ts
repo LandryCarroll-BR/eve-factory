@@ -1,0 +1,46 @@
+import * as Cloudflare from "@alchemy.run/cloudflare"
+import * as DomainCloudflare from "@alchemy.run/domain/Cloudflare"
+import { ClimberApi } from "@climb/domain/ClimberApi.api"
+import { Climbing, ClimbingHandlers } from "@climb/domain/Climbing.model"
+import * as Effect from "effect/Effect"
+import { HttpServerRequest } from "effect/http/HttpServerRequest"
+import * as HttpServerResponse from "effect/http/HttpServerResponse"
+import * as Layer from "effect/Layer"
+import { Passphrase, PassphraseLive, SessionKey, SessionKeyLive, SignedInLive, sessionRoute } from "./Session.ts"
+
+/**
+ * Everything the Worker serves: the SignedIn middleware and the Climbing model
+ * hosted on Durable Objects. Swap `DomainCloudflare.layerDurableObjects()` for
+ * `Domain.InMemory` and nothing else changes.
+ */
+const ClimbingLive = SignedInLive.pipe(
+  Layer.provideMerge(Layer.merge(SessionKeyLive, PassphraseLive)),
+  Layer.provideMerge(Climbing.layer(ClimbingHandlers)),
+  Layer.provide(DomainCloudflare.layerDurableObjects()),
+)
+
+export default class ClimbingWorker extends Cloudflare.Worker<ClimbingWorker>()(
+  "ClimbingWorker",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const api = yield* ClimberApi
+    const sessionKey = yield* SessionKey
+    const passphrase = yield* Passphrase
+    return {
+      // The app reaches /api through its own Worker, on its own origin, so the
+      // session cookie needs no cross-origin allowances.
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest
+        const path = new URL(request.url, "http://localhost").pathname
+        if (path === "/api/session") {
+          return yield* sessionRoute.pipe(
+            Effect.provideService(SessionKey, sessionKey),
+            Effect.provideService(Passphrase, passphrase),
+          )
+        }
+        if (path.startsWith("/api")) return yield* api.fetch
+        return HttpServerResponse.text("Not Found", { status: 404 })
+      }),
+    }
+  }).pipe(Effect.provide(ClimbingLive)),
+) {}

@@ -24,3 +24,6 @@ build
 # EVE local data (workflow world, eval servers)
 .eve/
 .output/
+
+# TypeScript build info and declarations (tsc -b)
+.tsbuild/

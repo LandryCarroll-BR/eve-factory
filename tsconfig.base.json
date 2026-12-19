@@ -1,0 +1,39 @@
+{
+  "$schema": "./node_modules/@effect/tsgo/schema.json",
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "moduleDetection": "force",
+    "composite": true,
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "strict": true,
+    "exactOptionalPropertyTypes": true,
+    "noUnusedLocals": true,
+    "noImplicitOverride": true,
+    "skipLibCheck": true,
+    "types": [
+      "bun"
+    ],
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "allowedUnstableApis": [
+          "@effect/vitest",
+          "effect/rpc",
+          "effect/http",
+          "effect/socket",
+          "effect/ui",
+          "effect/reactivity",
+          "effect/observability"
+        ],
+        "allowedExperimentalApis": [
+          "effect/ui"
+        ]
+      }
+    ],
+    "emitDeclarationOnly": true,
+    "declaration": true
+  }
+}

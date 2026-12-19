@@ -1,26 +1,14 @@
 {
-  "$schema": "./node_modules/@effect/tsgo/schema.json",
-  "compilerOptions": {
-    "target": "ES2022",
-    "module": "preserve",
-    "moduleResolution": "bundler",
-    "moduleDetection": "force",
-    "noEmit": true,
-    "incremental": true,
-    "verbatimModuleSyntax": true,
-    "allowImportingTsExtensions": true,
-    "strict": true,
-    "exactOptionalPropertyTypes": true,
-    "noUnusedLocals": true,
-    "noImplicitOverride": true,
-    "skipLibCheck": true,
-    "types": ["bun"],
-    "plugins": [
-      {
-        "name": "@effect/language-service",
-        "allowedUnstableApis": ["@effect/vitest"]
-      }
-    ]
-  },
-  "include": ["alchemy.run.ts", "src", "test", "agent"]
+  "files": [],
+  "references": [
+    {
+      "path": "./packages/domain"
+    },
+    {
+      "path": "./packages/server"
+    },
+    {
+      "path": "./packages/web"
+    }
+  ]
 }

@@ -11,6 +11,23 @@ Not wired yet. This records what's decided and the facts behind it.
   - Source: `node_modules/eve/docs/reference/_parts/typescript-api/provider-models.md`.
 - **Infra is on Cloudflare, deployed by Alchemy,** using the `default` Alchemy profile (Cloudflare OAuth). State is still local (`.alchemy/`).
 
+## Decided: the first app, Climb Log (2026-12-18)
+
+- **Product:** an indoor bouldering log and periodized training planner, described in `CLAUDE.md`. The EVE agent is the software factory that builds it. It is not part of the app.
+- **Monorepo:** a Bun workspace with `packages/domain`, `packages/server` and `packages/web`, following Alchemy's reference layout. Package boundaries keep the domain free of infrastructure.
+- **Frontend: Effect UI over Foldkit.** `effect/ui` ships in `effect@4.2.x`, and `@alchemy.run/domain/EffectUI` adapts the Api to it. Both are experimental. Effect UI continues Foldkit's work, so we start there instead of migrating later. The stack hosts the app with `Cloudflare.Website.EffectUI`, which needs `@alchemy.run/frontend-frameworks`.
+- **Auth:** a single climber (`me`) signs in with `APP_PASSPHRASE`. The server sets an HMAC-signed `HttpOnly; SameSite=Strict` cookie, and scripts send the same token as a Bearer token.
+  - Live reads go over WebSocket, so they need the cookie: a WebSocket upgrade can't carry an `Authorization` header. Non-browser clients should use `Domain.protocolHttp`.
+  - For accounts later, replace the passphrase check in `packages/server/src/Session.ts`, for example with better-auth.
+- **Plans repeat by scheduling.** `CycleRollover` schedules `EndCycle` for each cycle's end date. `EndCycle` records `CycleEnded` and the next `CyclePlanned` in one commit.
+- **Deferred:** D1, a projection, and a paged session-history query. The dashboard view keeps the 20 latest sessions and 104 weeks of stats, which is enough for now.
+
+## How the agent could reach the app (planned)
+
+- `Actor` already has `Agent` and `System` cases, and every command and view authorizes through `mayActFor`. A signed-in agent may act on any climber's data.
+- Give an EVE tool a session token for an `Agent` actor, issued by a new server route guarded by a separate secret. The tool can then call the `ClimberApi` over `Domain.protocolHttp`.
+- An alternative is `DomainAi.toMcp(ClimberApi, ...)` from `@alchemy.run/domain/Ai`, exposed as an MCP endpoint on the Worker.
+
 ## How they connect (planned)
 
 EVE on Vercel calls services that Alchemy deploys to Cloudflare, such as Workers and `@alchemy.run/domain` Apis, over HTTPS:
