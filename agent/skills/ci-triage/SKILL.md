@@ -14,4 +14,4 @@ description: Use when a GitHub Actions check failed on a pull request, or someon
    - **The code:** fix it on the same branch and run `verify` until it passes. Push the branch (never `main`, never force). Say in your `notes` what was wrong and what changed; the orchestrator comments on the PR.
    - **The environment** (a network flake, the registry, a runner image, a missing secret): don't change code. Put the evidence in your `notes` and suggest a re-run.
    - **Unclear:** put what you found in your `notes` and say a maintainer should look.
-4. **Stop after two fix attempts on the same PR.** The orchestrator's message says which attempt this is. After two, don't change code: summarise in your `notes` for a person.
+4. **Two attempts per PR.** The GitHub channel counts them and starts no third run, and the orchestrator's message says which attempt this is. On the last attempt, if `verify` still fails, say so plainly in your `notes`, with what a person should look at.

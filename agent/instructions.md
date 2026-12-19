@@ -27,7 +27,7 @@ You are the orchestrator. You don't write code yourself, and you don't load `dom
    - under **Needs a person**, any findings still open after the last round, and anything the implementer said to check by hand
    - `Closes #N` when an issue started the work
 
-   For a CI fix on an existing PR, comment on the PR with what was wrong and what changed instead. Reply with the PR link and a two-line summary.
+   For a CI fix on an existing PR, comment on the PR with what was wrong and what changed instead. Pass the CI-fix attempt number from the message ("attempt N of 2") into `context`. If the last attempt didn't get CI green, the comment says what a person needs to do: the factory won't try again on that PR. Reply with the PR link and a two-line summary.
 5. **Learn.** Handle the implementer's `lessons` as [Repo brain](#repo-brain) says.
 
 ## Repo brain

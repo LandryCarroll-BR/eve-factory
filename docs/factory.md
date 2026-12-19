@@ -11,7 +11,7 @@ This page covers four things:
 
 It was written on 2026-12-18. Sources: `node_modules/eve/docs/` (especially `patterns/software-factory.mdx` and `code-extension.mdx`), and [vercel-labs/eve-software-factory-template](https://github.com/vercel-labs/eve-software-factory-template) ("foreman").
 
-## Today (stage 3, in progress)
+## Today (stage 3, done)
 
 ```
 request (eve dev TUI, agent:ask, GitHub)
@@ -121,6 +121,14 @@ These rules catch mistakes. The real guarantees have to live on GitHub:
   - Any other head is checked out detached, read-only by intent.
   - Nothing changes while the working tree is dirty, so a later turn in the same session keeps its work.
 
+**The CI-fix limit.** Red CI on a `factory/*` PR starts a fix run, and a fix that fails again makes more red CI. To stop that loop, `onCheckSuite` allows at most two fix runs per PR (`MAX_CI_FIX_ATTEMPTS` in `agent/lib/intake.ts`). The PR's comments are the only state that lasts between runs. So before it starts a run, the hook does three things:
+
+1. It counts the bot's own comments that carry the marker `<!-- climb-factory:ci-fix -->`. A marker pasted by anyone else doesn't count.
+2. It posts "attempt N of 2" with that marker.
+3. It puts the attempt number in the run's context.
+
+After two attempts, it posts one "CI-fix limit reached, a person needs to look" comment, with its own marker, and starts nothing. The count never resets on that PR. If the comments can't be read or the marker can't be posted, no run starts, so every run that starts is counted.
+
 **What the hooks see.** eve's `issue.raw` is the webhook's `issue` object, and a CI event's `raw` is its `check_suite` object, not the whole payload. Comments are the same: `comment.raw` is the comment. `agent/lib/intake.ts` reads them that way.
 
 **Who writes what.** The App receives webhooks and posts comments and reactions. Branches and PRs are pushed and opened with `GH_TOKEN`, which is limited to this repository. The App therefore needs no write access to code.
@@ -216,7 +224,7 @@ The reviewer can send work back to the implementer at most twice. Then the orche
 **Stage 3:**
 
 - **Stations.** Done, with one change from foreman: a single `run_pipeline` workflow tool runs all three stations, instead of one `run_<id>` tool per station. See [The stations](#the-stations).
-- **A CI-fix loop.** Next. `onCheckSuite` on `factory/*` PRs. Count attempts from the bot's own PR comments, which is the only state that survives between runs.
+- **A CI-fix loop.** Done. `onCheckSuite` on `factory/*` PRs, at most two attempts per PR, counted from the bot's own marker comments. See [GitHub intake](#github-intake).
 - **A repo brain.** Done. `fileMemory` scoped to the repo, written only by attended runs. See [The repo brain](#the-repo-brain).
 
 **Not adopted:**
@@ -234,7 +242,7 @@ The reviewer can send work back to the implementer at most twice. Then the orche
 
 1. **Single agent.** Done: sandbox (Docker locally, Vercel Sandbox when deployed), code and git extensions, skills, `verify`, approvals, CI, evals. Deployed to https://eve-factory-neon.vercel.app on 2026-12-19. There, `verify` passes in the cloud sandbox in about 16 seconds.
 2. **GitHub intake.** The code is done: mentions, `factory` issues, red CI on `factory/*` PRs, and the channel's own checkout. `main` is protected by the "Main Protection" ruleset, which requires a PR and the `check` status. Still to do: create the GitHub App (see [GitHub intake](#github-intake)), set its Vercel env vars, redeploy, then try each trigger.
-3. **Station pipeline.** Done: the analyst, the implementer and the reviewer (on a different OpenAI model), run by one `run_pipeline` workflow tool, with typed outputs, a review loop of at most 2 rounds, and a pipeline eval that pushes and deletes a scratch branch. The repo brain is done too. Still to do: the CI-fix limit.
+3. **Station pipeline.** Done: the analyst, the implementer and the reviewer (on a different OpenAI model), run by one `run_pipeline` workflow tool, with typed outputs, a review loop of at most 2 rounds, and a pipeline eval that pushes and deletes a scratch branch. The repo brain and the CI-fix limit (two attempts per PR) are done too.
 4. **Reach the app.**
    - MCP to the deployed `ClimberApi` for end-to-end checks.
    - A custom intake route.

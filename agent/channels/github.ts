@@ -1,6 +1,16 @@
-import { defaultGitHubAuth, githubChannel } from "eve/channels/github"
+import { defaultGitHubAuth, githubChannel, type GitHubHandle, type GitHubRepositoryRef } from "eve/channels/github"
 import { checkoutCommand, parsePullRequestHead, prHeadCommand } from "../lib/checkout"
-import { isFactoryCheckSuite, issueLabels } from "../lib/intake"
+import {
+  CI_FIX_LIMIT_MARKER,
+  CI_FIX_MARKER,
+  MAX_CI_FIX_ATTEMPTS,
+  ciFixAttemptComment,
+  ciFixDecision,
+  ciFixLimitComment,
+  countMarkedComments,
+  isFactoryCheckSuite,
+  issueLabels,
+} from "../lib/intake"
 import { isTrustedAssociation, mentionsBot, stampAutonomous, stampTrusted } from "../lib/trust"
 
 // GitHub intake, through a self-managed GitHub App (GITHUB_APP_ID,
@@ -16,11 +26,34 @@ import { isTrustedAssociation, mentionsBot, stampAutonomous, stampTrusted } from
 // - The `factory` label on an issue (added later or when it is opened) starts
 //   an unattended run.
 // - A failed GitHub Actions check suite on a factory/* pull request starts an
-//   unattended CI triage. Red CI on anyone else's branch is theirs to fix.
+//   unattended CI triage. Red CI on anyone else's branch is theirs to fix. At
+//   most MAX_CI_FIX_ATTEMPTS runs per PR, counted from the bot's own marker
+//   comments; after that, one comment says a person needs to look.
 // Unattended runs act as a fixed principal, not the person who labelled the
 // issue, and can't wait for approvals (agent/lib/trust.ts, agent/lib/approval.ts).
 const BOT_NAME = "climb-factory"
+const BOT_LOGIN = `${BOT_NAME}[bot]`
 const FACTORY_LABEL = "factory"
+// Pages of 100 comments read when counting CI-fix attempts.
+const MAX_COMMENT_PAGES = 5
+
+const listIssueComments = async (
+  github: GitHubHandle,
+  repository: GitHubRepositoryRef,
+  issueNumber: number,
+): Promise<Array<unknown>> => {
+  const comments: Array<unknown> = []
+  for (let page = 1; page <= MAX_COMMENT_PAGES; page++) {
+    const response = await github.request<unknown>({
+      method: "GET",
+      path: `/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}/issues/${issueNumber}/comments?per_page=100&page=${page}`,
+    })
+    const batch = Array.isArray(response.body) ? response.body : []
+    comments.push(...batch)
+    if (batch.length < 100) break
+  }
+  return comments
+}
 
 export default githubChannel({
   botName: BOT_NAME,
@@ -44,20 +77,39 @@ export default githubChannel({
         }
       : null
   },
-  onCheckSuite: (ctx, suite) => {
+  onCheckSuite: async (ctx, suite) => {
     const pullRequest = suite.pullRequests[0]
-    return suite.action === "completed" &&
-      suite.conclusion === "failure" &&
-      suite.app.slug === "github-actions" &&
-      pullRequest !== undefined &&
-      isFactoryCheckSuite(suite.raw)
-      ? {
-          auth: stampAutonomous(defaultGitHubAuth(ctx), pullRequest),
-          context: [
-            `CI failed on PR #${pullRequest}: check suite ${suite.checkSuiteId} at ${suite.headSha}. This run is unattended. Fix it with run_pipeline on the PR's branch, using the ci-triage skill.`,
-          ],
-        }
-      : null
+    if (
+      suite.action !== "completed" ||
+      suite.conclusion !== "failure" ||
+      suite.app.slug !== "github-actions" ||
+      pullRequest === undefined ||
+      !isFactoryCheckSuite(suite.raw)
+    ) return null
+    // The CI-fix limit (agent/lib/intake.ts). Fails closed: if the comments
+    // can't be read or the marker can't be posted, no run starts, so every
+    // run that does start is counted.
+    try {
+      const comments = await listIssueComments(ctx.github, ctx.repository, pullRequest)
+      const decision = ciFixDecision({
+        attempts: countMarkedComments(comments, CI_FIX_MARKER, BOT_LOGIN),
+        limitPosted: countMarkedComments(comments, CI_FIX_LIMIT_MARKER, BOT_LOGIN) > 0,
+      })
+      if (decision.kind === "limit") {
+        if (decision.postNotice) await ctx.thread.post(ciFixLimitComment())
+        return null
+      }
+      await ctx.thread.post(ciFixAttemptComment(decision.attempt, suite.headSha))
+      return {
+        auth: stampAutonomous(defaultGitHubAuth(ctx), pullRequest),
+        context: [
+          `CI failed on PR #${pullRequest}: check suite ${suite.checkSuiteId} at ${suite.headSha}. This run is unattended. Fix it with run_pipeline on the PR's branch, using the ci-triage skill. This is CI-fix attempt ${decision.attempt} of ${MAX_CI_FIX_ATTEMPTS}${decision.attempt === MAX_CI_FIX_ATTEMPTS ? ", the last one: if it can't be fixed, say what a person needs to do" : ""}.`,
+        ],
+      }
+    } catch (error) {
+      console.warn(`CI-fix limit check failed on PR #${pullRequest}; not starting a run`, error)
+      return null
+    }
   },
   events: {
     // Replaces eve's built-in handler, which reacts and then checks the repo
