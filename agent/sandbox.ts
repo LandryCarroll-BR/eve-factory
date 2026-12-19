@@ -1,4 +1,10 @@
-import { DefaultSandbox, defineSandbox, type SandboxSession } from "eve/sandbox"
+import {
+  DefaultSandbox,
+  defineSandbox,
+  type SandboxNetworkPolicy,
+  type SandboxNetworkRule,
+  type SandboxSession,
+} from "eve/sandbox"
 import { DEFAULT_EVE_GIT_SANDBOX_IMAGE } from "eve/sandbox/docker"
 import { authenticateGitHub, installCodeTooling } from "eve/extensions/code/sandbox"
 
@@ -56,7 +62,9 @@ export const environment = DefaultSandbox.environment({
 // never put in `environment.env`, which would bake it into the template.
 // - On Vercel, firewall delivery: the token never enters the sandbox; the
 //   firewall adds it as an Authorization header on github.com and
-//   api.github.com, and all other egress stays open.
+//   api.github.com. Egress is limited to GitHub and the npm registry (see
+//   EGRESS_HOSTS), so a run steered by issue text can't send the code anywhere
+//   else. Set FACTORY_SANDBOX_EGRESS=open to allow every host.
 // - In Docker (local), which can't inject headers, command delivery writes it
 //   to git config and the `gh` wrapper's env file inside the container.
 // Don't `gh auth login`: eve's `gh` wrapper sets a placeholder GH_TOKEN, which
@@ -75,11 +83,38 @@ export default defineSandbox(async () => {
     ].join(" && "),
   )
   const token = process.env.GH_TOKEN
-  if (token) {
-    await authenticateGitHub(sandbox, {
-      token,
-      delivery: process.env.VERCEL ? "firewall" : "command",
-    })
+  if (process.env.VERCEL) {
+    // The broker hands us the GitHub auth headers to merge into our own policy;
+    // eve's default broker would allow every host ("*").
+    if (token) await authenticateGitHub(sandbox, { token, broker: applyEgressPolicy })
+    else await applyEgressPolicy(sandbox, {})
+  } else if (token) {
+    await authenticateGitHub(sandbox, { token, delivery: "command" })
   }
   return sandbox
 })
+
+/** Hosts a session may reach on Vercel: GitHub (git, gh, archives) and npm. */
+const EGRESS_HOSTS = [
+  "github.com",
+  "api.github.com",
+  "codeload.github.com",
+  "objects.githubusercontent.com",
+  "raw.githubusercontent.com",
+  "registry.npmjs.org",
+]
+
+const applyEgressPolicy = async (
+  sandbox: SandboxSession,
+  headersByHost: Record<string, Record<string, string>>,
+) => {
+  if (!("setNetworkPolicy" in sandbox) || typeof sandbox.setNetworkPolicy !== "function") {
+    throw new Error("Sandbox egress policy needs a provider with setNetworkPolicy (Vercel Sandbox).")
+  }
+  const hosts = process.env.FACTORY_SANDBOX_EGRESS === "open" ? ["*", ...EGRESS_HOSTS] : EGRESS_HOSTS
+  const allow: Record<string, Array<SandboxNetworkRule>> = {}
+  for (const host of hosts) allow[host] = []
+  for (const [host, headers] of Object.entries(headersByHost)) allow[host] = [{ transform: [{ headers }] }]
+  const policy: SandboxNetworkPolicy = { allow }
+  await (sandbox.setNetworkPolicy as (policy: SandboxNetworkPolicy) => Promise<void>)(policy)
+}

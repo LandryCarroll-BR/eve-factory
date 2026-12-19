@@ -40,15 +40,22 @@ agent/  ── instructions.md: understand → skill → branch → change → v
 
 ### Guardrails
 
-`agent/lib/approval.ts` is the agent-wide approval policy:
+`agent/lib/approval.ts` is the agent-wide approval policy. A turn is **attended** when a person started it: the TUI, `eve remote connect`, or a mention on GitHub. It is **unattended** when it was started by an issue labelled `factory` or by red CI. Nobody is there to answer an approval card on an unattended turn. If the policy asked, the run would park forever, so it denies instead.
 
-| Call | Decision |
-| --- | --- |
-| `bash` running `alchemy/bun run deploy|destroy`, `eve deploy`, `vercel deploy` | denied |
-| `bash` running `gh pr merge`, `git push … main`, force-push, `git push --delete` | denied |
-| `bash` running `gh pr ready`, `gh issue/pr close` | ask every time |
-| `bash` running `gh pr create` | ask once per session |
-| `write_file` / `edit_file` on `alchemy.run.ts`, `.github/`, `.env*`, `agent/` | ask |
+| Call | Attended | Unattended |
+| --- | --- | --- |
+| `bash` running `alchemy/bun run deploy|destroy`, `eve deploy`, `vercel deploy` | denied | denied |
+| `bash` running `gh pr merge`, `git push … main`, force-push, `git push --delete` | denied | denied |
+| `bash` running `gh pr ready`, `gh issue/pr close` | ask every time | denied |
+| `bash` running `gh pr create` | ask once per session | allowed with `--draft`, otherwise denied |
+| `write_file` / `edit_file` on `alchemy.run.ts`, `.github/`, `.env*`, `agent/` | ask | denied |
+
+`agent/lib/trust.ts` decides who a turn runs as. The channel decides this from the signed webhook, never from text the model reads:
+
+- **Unattended runs** act as a fixed principal, not as the person who added the label.
+- **GitHub mentions** start a turn only for an `OWNER`, `MEMBER` or `COLLABORATOR`. The repository is public, and eve's default would dispatch a mention from anyone.
+
+**Sandbox egress.** On Vercel, a session can reach only GitHub and `registry.npmjs.org` (`EGRESS_HOSTS` in `agent/sandbox.ts`). A run steered by issue text therefore can't send the code anywhere else. Set `FACTORY_SANDBOX_EGRESS=open` to allow every host. Docker, used locally, stays open, because it can't enforce an allowlist.
 
 These rules catch mistakes. The real guarantees have to live on GitHub:
 
