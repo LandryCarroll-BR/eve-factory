@@ -1,0 +1,36 @@
+import * as Domain from "@alchemy.run/domain"
+import * as Schema from "effect/Schema"
+import { ClimberId } from "../Climber/Climber.id.ts"
+import { Grade } from "../Grade.ts"
+import { NotYours } from "../NotYours.rejection.ts"
+import { SignedIn } from "../SignedIn.middleware.ts"
+import { CycleLengthOutOfRange } from "./CycleLengthOutOfRange.rejection.ts"
+import { CyclePlanned } from "./CyclePlanned.event.ts"
+import { IsoDate, PhaseWeeks, SessionsPerWeek } from "./Periodization.ts"
+
+export class PlanAlreadyActive extends Domain.Rejection("PlanAlreadyActive") {}
+
+/**
+ * Start periodized training: the first cycle is generated from the settings,
+ * and each cycle starts the next when it ends.
+ */
+export class StartTrainingPlan extends Domain.Command(
+  "StartTrainingPlan",
+  {
+    middleware: [SignedIn],
+    input: {
+      climberId: ClimberId,
+      startsOn: IsoDate,
+      baselineGrade: Grade,
+      sessionsPerWeek: SessionsPerWeek,
+      /** Leave out for the default 5 / 4 / 4 / 1 weeks. */
+      weeks: Schema.optionalKey(PhaseWeeks),
+    },
+    events: [CyclePlanned],
+    rejects: [NotYours, PlanAlreadyActive, CycleLengthOutOfRange],
+  },
+  {
+    description:
+      "Start a repeating training plan: capacity, strength, power, then deload, about 3-4 months per cycle. The baseline grade is the hardest V-grade the climber sends reliably today.",
+  },
+) {}

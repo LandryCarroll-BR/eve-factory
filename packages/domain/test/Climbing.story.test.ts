@@ -1,0 +1,247 @@
+import { Story } from "@alchemy.run/domain/Story"
+import { describe, it } from "@effect/vitest"
+import { type Actor, agent, climber } from "../src/Actor.ts"
+import { ClimberId } from "../src/Climber/Climber.id.ts"
+import { ClimberDashboard } from "../src/Climber/ClimberDashboard.view.ts"
+import { Climbing, ClimbingHandlers } from "../src/Climbing.model.ts"
+import { AlreadyFinished } from "../src/ClimbSession/AlreadyFinished.rejection.ts"
+import { ClimbSession } from "../src/ClimbSession/ClimbSession.aggregate.ts"
+import { ClimbSessionDetail } from "../src/ClimbSession/ClimbSessionDetail.view.ts"
+import { ClimbSessionFinished, FinishClimbSession } from "../src/ClimbSession/FinishClimbSession.command.ts"
+import { InvalidAttempts, LogProblem, ProblemLogged } from "../src/ClimbSession/LogProblem.command.ts"
+import { NotStarted } from "../src/ClimbSession/NotStarted.rejection.ts"
+import { type Problem, ProblemId } from "../src/ClimbSession/Problem.ts"
+import { ProblemRemoved, RemoveProblem } from "../src/ClimbSession/RemoveProblem.command.ts"
+import { ClimbSessionStarted, StartClimbSession } from "../src/ClimbSession/StartClimbSession.command.ts"
+import { CurrentActor } from "../src/CurrentActor.context.ts"
+import { NotYours } from "../src/NotYours.rejection.ts"
+import { AdjustNextCycle, NextCycleAdjusted } from "../src/Training/AdjustNextCycle.command.ts"
+import { CycleLengthOutOfRange } from "../src/Training/CycleLengthOutOfRange.rejection.ts"
+import { CyclePlanned } from "../src/Training/CyclePlanned.event.ts"
+import { CycleEnded } from "../src/Training/EndCycle.command.ts"
+import { NoActivePlan } from "../src/Training/NoActivePlan.rejection.ts"
+import { DEFAULT_WEEKS, generateCycle } from "../src/Training/Periodization.ts"
+import { PlanAlreadyActive, StartTrainingPlan } from "../src/Training/StartTrainingPlan.command.ts"
+import { StopTrainingPlan, TrainingPlanStopped } from "../src/Training/StopTrainingPlan.command.ts"
+import { TrainingPlan } from "../src/Training/TrainingPlan.aggregate.ts"
+
+const { advance, clock, given, provide, rejected, replied, then, view, when } = Story
+
+/** Act as this actor for the following commands, as the SignedIn middleware would. */
+const as = (actor: Actor) => provide(CurrentActor, actor)
+
+const story = Story.make(Climbing, { layer: ClimbingHandlers })
+
+const me = ClimberId.make("me")
+const s1 = ClimbSession.ref("s-1")
+const plan = TrainingPlan.ref(me)
+
+/** A problem, with its keys in the schema's order (view assertions compare them in order). */
+const problem = (
+  id: string,
+  { grade, attempts, outcome, styles = [] }: Omit<Problem, "problemId" | "styles"> & Partial<Pick<Problem, "styles">>,
+): Problem => ({ problemId: ProblemId.make(id), grade, attempts, outcome, styles })
+const flash = problem("p-1", { grade: "V4", attempts: 1, outcome: "Flash", styles: ["Crimp"] })
+const send = problem("p-2", { grade: "V5", attempts: 4, outcome: "Send" })
+const project = problem("p-3", { grade: "V6", attempts: 6, outcome: "Project" })
+
+const started = new ClimbSessionStarted({ climberId: me, plannedWorkout: null })
+
+describe("ClimbSession", () => {
+  it.effect("logs a flash, a send and a project, then finishes with their totals", () =>
+    story(
+      as(climber("me")),
+      clock("2027-01-05T18:00:00Z"),
+      when(new StartClimbSession({ sessionId: s1.id, climberId: me, plannedWorkout: null })),
+      then(s1, started),
+      when(new LogProblem({ sessionId: s1.id, problem: flash })),
+      then(s1, new ProblemLogged({ problem: flash })),
+      when(new LogProblem({ sessionId: s1.id, problem: send })),
+      then(s1, new ProblemLogged({ problem: send })),
+      when(new LogProblem({ sessionId: s1.id, problem: project })),
+      then(s1, new ProblemLogged({ problem: project })),
+      when(new FinishClimbSession({ sessionId: s1.id, rpe: 7, notes: "good crimps" })),
+      then(
+        s1,
+        new ClimbSessionFinished({
+          climberId: me,
+          plannedWorkout: null,
+          rpe: 7,
+          notes: "good crimps",
+          summary: { problems: 3, attempts: 11, sends: 2, flashes: 1, hardestSend: "V5" },
+        }),
+      ),
+      replied({ summary: { problems: 3, attempts: 11, sends: 2, flashes: 1, hardestSend: "V5" as const } }),
+      view(ClimbSessionDetail, s1, { status: "Finished", rpe: 7, problems: [flash, send, project] }),
+    ),
+  )
+
+  it.effect("logging a problem again corrects it, and removing one takes it out", () =>
+    story(
+      as(climber("me")),
+      given(s1, started, new ProblemLogged({ problem: send })),
+      when(new LogProblem({ sessionId: s1.id, problem: { ...send, attempts: 3 } })),
+      then(s1, new ProblemLogged({ problem: { ...send, attempts: 3 } })),
+      view(ClimbSessionDetail, s1, { problems: [{ ...send, attempts: 3 }] }),
+      when(new RemoveProblem({ sessionId: s1.id, problemId: send.problemId })),
+      then(s1, new ProblemRemoved({ problemId: send.problemId })),
+      when(new RemoveProblem({ sessionId: s1.id, problemId: send.problemId })),
+      then(s1),
+      view(ClimbSessionDetail, s1, { problems: [] }),
+    ),
+  )
+
+  it.effect("refuses attempt counts that don't fit the outcome", () =>
+    story(
+      as(climber("me")),
+      given(s1, started),
+      when(new LogProblem({ sessionId: s1.id, problem: { ...flash, attempts: 2 } })),
+      rejected(new InvalidAttempts({ reason: "a flash is sent on the first attempt" })),
+      when(new LogProblem({ sessionId: s1.id, problem: { ...send, attempts: 1 } })),
+      rejected(new InvalidAttempts({ reason: "a send on the first attempt is a flash" })),
+      when(new LogProblem({ sessionId: s1.id, problem: { ...project, attempts: 0 } })),
+      rejected(new InvalidAttempts({ reason: "attempts must be at least 1" })),
+    ),
+  )
+
+  it.effect("refuses logging before the start and after the finish", () =>
+    story(
+      as(climber("me")),
+      when(new LogProblem({ sessionId: s1.id, problem: flash })),
+      rejected(new NotStarted()),
+      given(
+        s1,
+        started,
+        new ClimbSessionFinished({
+          climberId: me,
+          plannedWorkout: null,
+          rpe: 5,
+          notes: null,
+          summary: { problems: 0, attempts: 0, sends: 0, flashes: 0, hardestSend: null },
+        }),
+      ),
+      when(new LogProblem({ sessionId: s1.id, problem: flash })),
+      rejected(new AlreadyFinished()),
+      when(new FinishClimbSession({ sessionId: s1.id, rpe: 5, notes: null })),
+      rejected(new AlreadyFinished()),
+    ),
+  )
+
+  it.effect("only the climber or an agent may change a session", () =>
+    story(
+      given(s1, started),
+      as(climber("someone-else")),
+      when(new LogProblem({ sessionId: s1.id, problem: flash })),
+      rejected(new NotYours()),
+      when(new StartClimbSession({ sessionId: "s-2" as typeof s1.id, climberId: me, plannedWorkout: null })),
+      rejected(new NotYours()),
+      as(agent("coach")),
+      when(new LogProblem({ sessionId: s1.id, problem: flash })),
+      then(s1, new ProblemLogged({ problem: flash })),
+    ),
+  )
+})
+
+describe("TrainingPlan", () => {
+  const settings = { baselineGrade: "V5", sessionsPerWeek: 3, weeks: DEFAULT_WEEKS } as const
+  const cycle1 = generateCycle(1, "2027-01-04", settings)
+
+  it.effect("starts a cycle, then each cycle starts the next when it ends", () => {
+    const adjusted = { ...settings, baselineGrade: "V6" } as const
+    const cycle2 = generateCycle(2, "2027-04-12", adjusted)
+    const cycle3 = generateCycle(3, "2027-07-19", adjusted)
+    return story(
+      as(climber("me")),
+      clock("2027-01-03T12:00:00Z"),
+      when(
+        new StartTrainingPlan({ climberId: me, startsOn: "2027-01-04", baselineGrade: "V5", sessionsPerWeek: 3 }),
+      ),
+      then(plan, new CyclePlanned({ climberId: me, cycle: cycle1 })),
+      view(ClimberDashboard, me, { plan: { status: "Active", current: cycle1, next: settings } }),
+      // Sent a new max during the cycle: the next one is planned around it.
+      when(new AdjustNextCycle({ climberId: me, baselineGrade: "V6" })),
+      then(plan, new NextCycleAdjusted({ settings: adjusted })),
+      // CycleRollover scheduled EndCycle for the cycle's last day.
+      clock("2027-04-12T00:00:00Z"),
+      then(plan, new CycleEnded({ cycleNumber: 1 }), new CyclePlanned({ climberId: me, cycle: cycle2 })),
+      view(ClimberDashboard, me, { plan: { status: "Active", current: cycle2, next: adjusted } }),
+      advance("14 weeks"),
+      then(plan, new CycleEnded({ cycleNumber: 2 }), new CyclePlanned({ climberId: me, cycle: cycle3 })),
+    )
+  })
+
+  it.effect("a stopped plan starts no further cycles", () =>
+    story(
+      as(climber("me")),
+      clock("2027-01-03T12:00:00Z"),
+      when(
+        new StartTrainingPlan({ climberId: me, startsOn: "2027-01-04", baselineGrade: "V5", sessionsPerWeek: 3 }),
+      ),
+      then(plan, new CyclePlanned({ climberId: me, cycle: cycle1 })),
+      when(new StopTrainingPlan({ climberId: me })),
+      then(plan, new TrainingPlanStopped()),
+      view(ClimberDashboard, me, { plan: { status: "Stopped", current: cycle1, next: settings } }),
+      clock("2027-04-13T00:00:00Z"),
+      then(plan),
+      when(new AdjustNextCycle({ climberId: me, baselineGrade: "V6" })),
+      rejected(new NoActivePlan()),
+    ),
+  )
+
+  it.effect("refuses a second plan and cycles outside 3-4 months", () =>
+    story(
+      as(climber("me")),
+      clock("2027-01-03T12:00:00Z"),
+      when(
+        new StartTrainingPlan({
+          climberId: me,
+          startsOn: "2027-01-04",
+          baselineGrade: "V5",
+          sessionsPerWeek: 3,
+          weeks: { capacity: 2, strength: 2, power: 2, deload: 1 },
+        }),
+      ),
+      rejected(new CycleLengthOutOfRange({ totalWeeks: 7, min: 12, max: 17 })),
+      when(
+        new StartTrainingPlan({ climberId: me, startsOn: "2027-01-04", baselineGrade: "V5", sessionsPerWeek: 3 }),
+      ),
+      then(plan, new CyclePlanned({ climberId: me, cycle: cycle1 })),
+      when(
+        new StartTrainingPlan({ climberId: me, startsOn: "2027-01-04", baselineGrade: "V5", sessionsPerWeek: 3 }),
+      ),
+      rejected(new PlanAlreadyActive()),
+      as(climber("someone-else")),
+      when(new StopTrainingPlan({ climberId: me })),
+      rejected(new NotYours()),
+    ),
+  )
+})
+
+describe("ClimberDashboard", () => {
+  it.effect("lists open and finished sessions, and adds each week's progress", () => {
+    const s2 = ClimbSession.ref("s-2")
+    const finished = (summary: ClimbSessionFinished["summary"]) =>
+      new ClimbSessionFinished({ climberId: me, plannedWorkout: null, rpe: 6, notes: null, summary })
+    return story(
+      as(climber("me")),
+      // Tuesday and Thursday of the week of Monday 2027-01-04, then the next Monday.
+      clock("2027-01-05T18:00:00Z"),
+      given(s1, started),
+      view(ClimberDashboard, me, (d) => d.openSessions.length === 1 && d.openSessions[0]!.sessionId === s1.id),
+      given(s1, finished({ problems: 5, attempts: 9, sends: 4, flashes: 2, hardestSend: "V4" })),
+      clock("2027-01-07T18:00:00Z"),
+      given(s2, started, finished({ problems: 3, attempts: 8, sends: 2, flashes: 0, hardestSend: "V5" })),
+      clock("2027-01-11T18:00:00Z"),
+      given(ClimbSession.ref("s-3"), started, finished({ problems: 2, attempts: 2, sends: 2, flashes: 2, hardestSend: "V3" })),
+      view(ClimberDashboard, me, (d) =>
+        d.openSessions.length === 0 &&
+        d.recent.map((r) => r.sessionId).join(",") === "s-3,s-2,s-1" &&
+        JSON.stringify(d.weeks) ===
+          JSON.stringify([
+            { weekOf: "2027-01-04", sessions: 2, problems: 8, sends: 6, flashes: 2, hardestSend: "V5" },
+            { weekOf: "2027-01-11", sessions: 1, problems: 2, sends: 2, flashes: 2, hardestSend: "V3" },
+          ]),
+      ),
+    )
+  })
+})

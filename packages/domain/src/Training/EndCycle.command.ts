@@ -1,0 +1,16 @@
+import * as Domain from "@alchemy.run/domain"
+import * as Schema from "effect/Schema"
+import { ClimberId } from "../Climber/Climber.id.ts"
+import { CyclePlanned } from "./CyclePlanned.event.ts"
+
+export class CycleEnded extends Domain.Event("CycleEnded", { cycleNumber: Schema.Int }) {}
+
+/**
+ * The cycle's last week is over. Scheduled by `CycleRollover` for the cycle's
+ * end. It reports a fact, so it never rejects: it ends the cycle and plans the
+ * next one, or records nothing when that cycle is no longer current.
+ */
+export class EndCycle extends Domain.Command("EndCycle", {
+  input: { climberId: ClimberId, cycleNumber: Schema.Int },
+  events: [CycleEnded, CyclePlanned],
+}) {}

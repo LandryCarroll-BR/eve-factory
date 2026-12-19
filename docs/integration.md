@@ -1,0 +1,59 @@
+# EVE ⇄ Alchemy: integration notes
+
+Not wired yet. This records what's decided and the facts behind it.
+
+## Decided (2026-12-18)
+
+- **The agent framework is EVE.** Build the software factory's agent(s) with the `eve` package: `defineAgent`, tools in `agent/tools/`, subagents in `agent/subagents/`. We don't use `@alchemy.run/ai` or domain AI processes for agent logic.
+- **EVE runs on Vercel.** Deploy with `eve deploy` (after `eve link`).
+- **Model:** `openai("gpt-6.3-astra")` from `eve/models/openai`. It calls OpenAI directly with `OPENAI_API_KEY`, with no Vercel AI Gateway.
+  - We rejected the Gateway with BYOK: it needs a prepaid Gateway credit balance, and failed BYOK calls fall back to Vercel's keys, billed to those credits.
+  - Source: `node_modules/eve/docs/reference/_parts/typescript-api/provider-models.md`.
+- **Infra is on Cloudflare, deployed by Alchemy,** using the `default` Alchemy profile (Cloudflare OAuth). State is still local (`.alchemy/`).
+
+## Decided: the first app, Climb Log (2026-12-18)
+
+- **Product:** an indoor bouldering log and periodized training planner, described in `CLAUDE.md`. The EVE agent is the software factory that builds it. It is not part of the app.
+- **Monorepo:** a Bun workspace with `packages/domain`, `packages/server` and `packages/web`, following Alchemy's reference layout. Package boundaries keep the domain free of infrastructure.
+- **Frontend: Effect UI over Foldkit.** `effect/ui` ships in `effect@4.2.x`, and `@alchemy.run/domain/EffectUI` adapts the Api to it. Both are experimental. Effect UI continues Foldkit's work, so we start there instead of migrating later. The stack hosts the app with `Cloudflare.Website.EffectUI`, which needs `@alchemy.run/frontend-frameworks`.
+- **Auth:** a single climber (`me`) signs in with `APP_PASSPHRASE`. The server sets an HMAC-signed `HttpOnly; SameSite=Strict` cookie, and scripts send the same token as a Bearer token.
+  - Live reads go over WebSocket, so they need the cookie: a WebSocket upgrade can't carry an `Authorization` header. Non-browser clients should use `Domain.protocolHttp`.
+  - For accounts later, replace the passphrase check in `packages/server/src/Session.ts`, for example with better-auth.
+- **Plans repeat by scheduling.** `CycleRollover` schedules `EndCycle` for each cycle's end date. `EndCycle` records `CycleEnded` and the next `CyclePlanned` in one commit.
+- **Deferred:** D1, a projection, and a paged session-history query. The dashboard view keeps the 20 latest sessions and 104 weeks of stats, which is enough for now.
+
+## Decided: the factory's first slice (2026-12-18)
+
+- **Intake:** GitHub issues and PRs through `githubChannel`. Comments that mention `@climb-factory`, issues labelled `factory`, and failed CI on PRs all start a session. The channel is written (`agent/channels/github.ts`) but not live until a GitHub App exists and the agent is deployed.
+- **Sandbox:** local Docker first (`agent/sandbox.ts`, eve-git image + Bun, repo checked out at `/workspace`). Switch to Vercel Sandbox when deployed.
+- **Output:** draft PRs on `factory/*` branches only. Every approval rule is in `agent/lib/approval.ts`. Branch protection and a repo-scoped token are the real limits.
+- **Not used yet:** `decide` and `auto()` approvals, and eval judges. Their default models go through the AI Gateway.
+- See `docs/factory.md` for the capability map, what we took from Vercel's factory template, and the roadmap.
+
+## How the agent could reach the app (planned)
+
+- `Actor` already has `Agent` and `System` cases, and every command and view authorizes through `mayActFor`. A signed-in agent may act on any climber's data.
+- Give an EVE tool a session token for an `Agent` actor, issued by a new server route guarded by a separate secret. The tool can then call the `ClimberApi` over `Domain.protocolHttp`.
+- An alternative is `DomainAi.toMcp(ClimberApi, ...)` from `@alchemy.run/domain/Ai`, exposed as an MCP endpoint on the Worker.
+
+## How they connect (planned)
+
+EVE on Vercel calls services that Alchemy deploys to Cloudflare, such as Workers and `@alchemy.run/domain` Apis, over HTTPS:
+
+```
+Vercel: EVE agent ──(agent/tools/*.ts, HTTPS + bearer token)──▶ Cloudflare: Worker / Domain Api (alchemy.run.ts)
+```
+
+- An EVE tool wraps each call. The tool owns the HTTP client and input schema; the Cloudflare side owns the business rules.
+- Shared secret: generate it once. Bind it in the Alchemy stack (`Alchemy.Secrets`) and set it as a Vercel env var. Never put it in tracked files.
+- The Worker URL reaches EVE as a Vercel env var for now. Alchemy has no Vercel provider, so it can't set it automatically.
+
+## Watch out for
+
+- **Self-hosting fallback:** if Vercel hosting ever becomes a problem, run `eve build` then `eve start` as a plain Node server. It needs Postgres for the Workflow world and a reverse proxy. Alchemy can deploy it as a container (Fly, Railway or Docker). See [self-hosting](https://eve.dev/docs/guides/deployment/self-hosting).
+- **Shared state:** before CI or a second machine deploys the stack, move Alchemy state off local disk to `Cloudflare.state()`.
+
+## Sources
+
+- EVE: [getting-started](https://eve.dev/docs/getting-started), [agent-config](https://eve.dev/docs/agent-config), [cli](https://eve.dev/docs/reference/cli). Versioned copies are in `node_modules/eve/docs/`.
+- Alchemy: [getting-started](https://alchemy.run/getting-started), [file layout](https://alchemy.run/project-structure/file-layout), [domain](https://alchemy.run/domain), [providers](https://alchemy.run/providers). Alchemy has no Vercel provider.

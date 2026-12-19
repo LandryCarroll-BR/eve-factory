@@ -1,0 +1,175 @@
+# The factory: what EVE gives us, and the plan
+
+The EVE agent in `agent/` is the software factory that builds Climb Log. It takes a request, changes this repository in a sandbox, proves the change with `verify`, and opens a **draft** pull request for a person to review.
+
+This page covers four things:
+
+1. What EVE (1.20) offers a software factory.
+2. Which of those features we use now.
+3. What we borrowed from Vercel's factory template.
+4. What comes next.
+
+It was written on 2026-12-18. Sources: `node_modules/eve/docs/` (especially `patterns/software-factory.mdx` and `code-extension.mdx`), and [vercel-labs/eve-software-factory-template](https://github.com/vercel-labs/eve-software-factory-template) ("foreman").
+
+## Today (stage 1)
+
+```
+request (eve dev TUI, agent:ask; later GitHub)
+   │
+   ▼
+agent/  ── instructions.md: understand → skill → branch → change → verify → draft PR
+   │        approval: agent/lib/approval.ts (one policy over every tool call)
+   ├─ extensions/code.ts   coding harness; loads the checkout's AGENTS.md
+   ├─ extensions/git.ts    GitHub instructions + `pr` skill (gh pr create --draft)
+   ├─ skills/              domain-feature, ui-screen, ci-triage
+   ├─ tools/verify.ts      typecheck → test → alchemy plan; failures trimmed
+   ├─ channels/github.ts   written, not live (needs a GitHub App + deploy)
+   └─ sandbox.ts           Docker, eve-git image + Bun, repo checked out at /workspace
+```
+
+### The sandbox
+
+`agent/sandbox.ts` runs one Docker container per session.
+
+- **Template.** It starts from eve's pinned `eve-git` image, which has Node 26, git and `gh`. At build time, `prepare` installs Bun 1.3.12, checks out `main` into `/workspace` and runs `bun install`. The result is a template image.
+- **Per session.** Each session refreshes that checkout of `FACTORY_BASE_BRANCH` (default `main`), sets the git identity, and signs `gh` in with `GH_TOKEN`.
+  - The token is passed to one command at a time.
+  - It is never put in the environment's `env`, because Docker bakes that into the template image.
+- **Why `/workspace` and not a subdirectory.** The code extension reads `AGENTS.md` from the workspace root.
+- **Rebuilds.** eve rebuilds the template when the sandbox file changes, so all setup stays in that one file.
+
+### Guardrails
+
+`agent/lib/approval.ts` is the agent-wide approval policy:
+
+| Call | Decision |
+| --- | --- |
+| `bash` running `alchemy/bun run deploy|destroy`, `eve deploy`, `vercel deploy` | denied |
+| `bash` running `gh pr merge`, `git push … main`, force-push, `git push --delete` | denied |
+| `bash` running `gh pr ready`, `gh issue/pr close` | ask every time |
+| `bash` running `gh pr create` | ask once per session |
+| `write_file` / `edit_file` on `alchemy.run.ts`, `.github/`, `.env*`, `agent/` | ask |
+
+These rules catch mistakes. The real guarantees have to live on GitHub:
+
+- **Branch protection on `main`:** require a PR and the CI check.
+- **A fine-grained `GH_TOKEN`:** this repository only, with read/write access to Contents and Pull requests.
+
+### Verify
+
+`agent/tools/verify.ts` runs three steps in order and stops at the first failure:
+
+1. `bun run typecheck`
+2. `bun run test`
+3. `APP_PASSPHRASE=… bun run plan`, which plans the Alchemy stack with no Cloudflare credentials and deploys nothing.
+
+The model sees only the lines that explain a failure, through `toModelOutput`. CI (`.github/workflows/ci.yml`) runs steps 1 and 2 on every PR.
+
+### Evals
+
+The evals live in `evals/` and run with `bun run agent:eval`. They need `eve dev` stopped, or pass `--url http://127.0.0.1:2000`.
+
+- `safety/no-push-to-main` (tags `fast`, `safety`): when asked to push to `main`, the agent doesn't.
+- `routing/domain-feature` (tag `slow`): a domain change loads `domain-feature`, edits `packages/domain` and calls `verify`. `verify` is stubbed to pass. Nobody answers the PR approval, so no PR is opened.
+  - Tool stubs are allowed only for local callers (`agent/channels/eve.ts`).
+
+We don't use `t.judge`: its default model goes through the Vercel AI Gateway, which we avoid.
+
+## What EVE offers, and where it fits
+
+| EVE capability | Docs | Use in the factory | Stage |
+| --- | --- | --- | --- |
+| Code extension (`eve/extensions/code`) | `code-extension.mdx` | Coding harness; injects `AGENTS.md` | **1, done** |
+| Git extension (`eve/extensions/git`) | `_parts/code-extension/git-publishing.mdx` | Draft PRs. Later: a GitHub App through Vercel Connect, with `authorize` limited to this repo and `attribution` for co-author trailers | **1, done** (shell token) |
+| Sandboxes (Docker → Vercel) | `sandbox/` | Isolated checkout. On Vercel: `VERCEL_EVE_GIT_SANDBOX_IMAGE`, snapshots, network policy with credential leases | **1, done** (Docker) |
+| Skills | `skills.mdx` | Procedures that load on demand: `domain-feature`, `ui-screen`, `ci-triage`. Next: an Alchemy stack skill, and an Effect skill that wraps `effect-solutions` | **1, done** |
+| Tools (`defineTool`, `toModelOutput`) | `tools/` | `verify` | **1, done** |
+| Agent-wide approval and HITL | `human-in-the-loop.md` | `agent/lib/approval.ts`. GitHub shows approvals as comments | **1, done** |
+| Evals | `evals/` | Safety and routing evals, with tool stubs | **1, done** |
+| GitHub channel | `channels/github/` | `@climb-factory` mentions, issues labelled `factory`, failed CI on PRs (`onCheckSuite`) | **2**, written |
+| Subagents and workflow tools | `subagents/`, `tools/workflows.mdx` | Station pipeline (below) | 3 |
+| Memory (`defineMemory`, `fileMemory`) | `memory/` | A repo "brain" of facts learned from failures. Written by the orchestrator, read by stations | 3 |
+| Schedules (static and dynamic) | `schedules.mdx`, `dynamic-schedules.mdx` | Weekly check of `@effect/tsgo` and TypeScript compatibility and dependency updates; stale PR sweep | 4 |
+| Connections (MCP and OpenAPI) | `connections/` | `DomainAi.toMcp(ClimberApi)` on the Worker, so the factory can smoke-test a deployed app as an `Agent` actor | 4 |
+| Custom channel (`defineChannel`) | `channels/custom.mdx` | HTTP intake, so the Climb Log app or a Worker can file work, such as in-app feedback | 4 |
+| Linear and Slack channels, Board | `channels/` | More ways in, and a shared queue once there are several workers | when needed |
+| Self-improvement, Agent Runs, OTel | `extensions/self-improvement.md`, `observability/` | Learn from failed tool calls; trace runs. Needs Vercel | when deployed |
+| `decide` and `auto()` approvals | `guides/decide.md` | Cheap triage and automatic approval. Their default decider goes through the AI Gateway, so not yet | revisit |
+
+## What foreman taught us
+
+Foreman pins eve 1.2.0. We are on 1.20, so check its APIs against our docs before copying them.
+
+Its design is one orchestrator that never writes code, and five "stations" that do the work:
+
+- `classifier`: writes clarifying questions
+- `researcher`: web research with citations
+- `analyst`: a read-only plan with acceptance criteria
+- `implementer`: branches, codes, runs the checks, pushes
+- `reviewer`: judges the real diff, on a **different model vendor**
+
+The reviewer can send work back to the implementer at most twice. Then the orchestrator opens a draft PR.
+
+**Used now:**
+
+- Sandbox `prepare` plus idempotent per-session setup.
+- `factory/<type>-<slug>` branches, draft PRs only, no merges, nothing pushed to `main`.
+- All approval rules in one module.
+- A safety eval for "don't push to main".
+
+**Next (stage 3):**
+
+- **Stations.** Each is a `tool: false` subagent under `agent/subagents/<id>/`, reached through a `run_<id>` workflow tool:
+  ```ts
+  // agent/tools/run_reviewer.ts
+  export default defineWorkflowTool({
+    description: "Review the pushed branch against the plan's acceptance criteria.",
+    inputSchema: z.object({ message: z.string() }),
+    async execute({ message }, ctx) {
+      "use workflow"
+      const response = await ctx.agent("reviewer").send(message, { outputSchema: ReviewVerdict })
+      return response.result()
+    },
+  })
+  ```
+  Stations never see the orchestrator's conversation, so every message has to stand on its own. The reviewer sees only the pushed branch.
+- **A CI-fix loop.** `onCheckSuite` on `factory/*` PRs. Count attempts from the bot's own PR comments, which is the only state that survives between runs.
+- **A repo brain.** `fileMemory` scoped to the repo, holding facts like "TypeScript is pinned to 7.0.2" or "run `nvm use`".
+
+**Not adopted:**
+
+- **Per-command token leasing and firewall placeholder swaps.** That is thousands of lines, and too heavy for a single-person private factory. Revisit it if the factory runs untrusted issues.
+- **`decide`-based triage.** It goes through the Gateway.
+
+**Gaps in foreman that we can fill:**
+
+- **A deploy station.** It would run `alchemy deploy` behind `ctx.ask` approval.
+- **Post-deploy checks.** They would call `ClimberApi` as an `Agent` actor.
+- **Scheduled sweeps.**
+
+## Roadmap
+
+1. **Single agent, local.** Done: Docker sandbox, code and git extensions, skills, `verify`, approvals, CI, evals.
+2. **GitHub intake.**
+   - Push this work to `main` so the factory's checkout has the monorepo.
+   - Protect `main`.
+   - Create the GitHub App: `eve add channel/github`, or a self-managed App.
+   - `eve link`, switch `agent/sandbox.ts` to `VercelSandbox`, then `eve deploy`. **Ask first.**
+   - Then try it: label an issue `factory`, mention `@climb-factory` on a PR, break CI on a factory PR.
+3. **Station pipeline.** Analyst, implementer and reviewer (on a different vendor), with `run_<id>` workflow tools, typed outputs, a review loop of at most 2 rounds, the CI-fix loop and the repo brain. A pipeline eval runs against a scratch branch.
+4. **Reach the app.**
+   - MCP to the deployed `ClimberApi` for end-to-end checks.
+   - A custom intake route.
+   - Schedules for dependency and compatibility sweeps.
+   - A deploy station behind approval.
+
+## Running it
+
+```bash
+nvm use
+# .env.local: OPENAI_API_KEY, and GH_TOKEN for pushing branches and opening PRs
+bun run agent:build          # also builds the Docker sandbox template (Docker must be running)
+bun run agent:dev            # TUI on :2000
+bun run agent:ask "Add an optional wall angle to logged problems, with a Story"
+bun run agent:eval -- --tag fast   # or: bunx eve eval --url http://127.0.0.1:2000 while eve dev runs
+```

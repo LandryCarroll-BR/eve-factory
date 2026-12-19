@@ -1,14 +1,42 @@
 # eve-factory
 
-A software factory built on [Alchemy v2](https://alchemy.run) (`alchemy`, `@alchemy.run/domain`, `@alchemy.run/cloudflare`) and Effect v4. A Vercel EVE agent will be added later.
+A software factory built on [Alchemy v2](https://alchemy.run) (`alchemy`, `@alchemy.run/domain`, `@alchemy.run/cloudflare`), Effect v4, and [Vercel EVE](https://eve.dev). **EVE is the agent framework**: build agents with the `eve` package, not `@alchemy.run/ai`. EVE runs on Vercel; Alchemy deploys infra to Cloudflare. A Bun workspace monorepo.
+
+**The product: Climb Log**, a web app for an indoor boulderer. You log gym sessions problem by problem (V-grade, attempts, outcome, styles), follow a repeating training plan (capacity, strength, power, then deload; about 3-4 months per cycle), and see weekly progress. The EVE agent is the software factory that builds this app; the app's Api is shaped so an agent can call it later.
+
+## Layout
+
+- `packages/domain/` (`@climb/domain`): the pure model (`@alchemy.run/domain`), imports only `@alchemy.run/domain` and `effect`. One block per `<Noun>.<kind>.ts` file; folders are subdomains.
+  - `ClimbSession/`: the `ClimbSession` aggregate, its commands (start, log a problem, remove one, finish), and the `ClimbSessionDetail` view.
+  - `Training/`: the `TrainingPlan` aggregate (keyed by climber), `Periodization.ts` (the rule-based cycle template, pure), and the `CycleRollover` policy that schedules `EndCycle`, which plans the next cycle.
+  - `Climber/`: `ClimberId` and the `ClimberDashboard` view (plan, open and recent sessions, weekly progress).
+  - Root: `Climbing.model.ts`, `ClimberApi.api.ts`, the `SignedIn` middleware, `CurrentActor` and `Actor` (climber, agent or system).
+  - `test/`: Stories (`@alchemy.run/domain/Story`) and unit tests.
+- `packages/server/` (`@climb/server`): `ClimbingWorker.ts` hosts the model on Durable Objects; `Session.ts` holds passphrase sign-in and the HMAC-signed session cookie. `test/` runs the Api in memory.
+- `packages/web/` (`@climb/web`): the Effect UI app (`effect/ui`, via `@alchemy.run/domain/EffectUI`), mobile first. `App.ts` (Today, Plan, Progress tabs), `LogSession.ts`, `Setup.ts`, `SignIn.ts`, `entry.ts`, and `worker.ts`, which forwards `/api` to the Climbing Worker. `test/` holds Play tests.
+- `alchemy.run.ts`: the stack (`ClimbingWorker`, plus the `ClimbingApp` website). It uses local state in `.alchemy/`.
+- `agent/`: the EVE factory agent. `agent.ts` holds the model (`openai("gpt-6.3-astra")`, called directly with no AI Gateway) and the approval policy from `lib/approval.ts`. `instructions.md` holds the prompt. `sandbox.ts` is a Docker sandbox with the repo at `/workspace`. `extensions/` mounts eve's code and git extensions. `skills/` holds `domain-feature`, `ui-screen` and `ci-triage`. `tools/verify.ts` runs typecheck, test and plan. `channels/github.ts` is GitHub intake, not live yet. `evals/` (repo root) holds its evals. Docs for the installed version are in `node_modules/eve/docs/`. See `docs/factory.md`.
+- `docs/integration.md`: the decisions so far, and how EVE (Vercel) will call Alchemy-deployed services (Cloudflare).
+- Domain reference: `node_modules/@alchemy.run/domain/skills/alchemy-domain/` (SKILL.md and references). Effect UI guides: `node_modules/effect/ai-docs/src/90_ui/`.
 
 ## Tooling
 
-- Package manager: **bun** (`bun install`, `bun run <script>`)
-- TypeScript 7 (native) patched by `@effect/tsgo` for Effect diagnostics. TypeScript is pinned to a version `@effect/tsgo` supports; check its supported versions before bumping either one.
-- `bun run typecheck`: type-check with Effect diagnostics
-- `bun run test`: vitest (`@effect/vitest`)
-- `bun run plan | dev | deploy | destroy`: Alchemy CLI (`alchemy.run.ts` is the composition root)
+- Package manager: **bun** (`bun install`, `bun run <script>`). Packages import each other through `workspace:*` and `exports: { "./*": "./src/*.ts" }`.
+- TypeScript 7 (native) patched by `@effect/tsgo` for Effect diagnostics. **TypeScript is pinned (7.0.2)** to a version `@effect/tsgo` supports; check its supported versions before bumping either one. `tsconfig.base.json` allows the unstable `effect/rpc`, `effect/http`, `effect/socket` and similar modules, and the experimental `effect/ui`, which Alchemy Domain and the app are built on.
+- **Node 26** (`.nvmrc`; run `nvm use` first). EVE refuses Node prereleases such as 27-alpha.
+- `bun run typecheck`: `tsc -b` over the packages (declarations go to the gitignored `.tsbuild/`), then the stack and agent.
+- `bun run test`: vitest over every package plus the root.
+- `bun run plan | dev | deploy | destroy`: Alchemy CLI. `plan` needs no Cloudflare credentials but does need `APP_PASSPHRASE` set. `dev` runs everything locally in workerd and prints the app URL. Ask before running `deploy` or `destroy`.
+- `bun run agent:dev`: EVE dev server with a TUI on :2000 (add `--no-ui` for headless). `bun run agent:ask "<prompt>"` sends one prompt to it. `bun run agent:build` also builds the Docker sandbox template, so Docker must be running. `bun run agent:eval` runs `evals/`; while `eve dev` runs, use `bunx eve eval --url http://127.0.0.1:2000`. To deploy, run `eve deploy` (Vercel); ask first.
+
+## Secrets
+
+- `.env.local` (gitignored) holds real values. `.env.example` lists the names only. `eve dev` loads `.env.local` itself.
+- `APP_PASSPHRASE`: signs you in to the app. It is read when the stack plans, deploys or starts `dev`, and is bound to the Climbing Worker as a secret. The session-signing key is generated by Alchemy (`Alchemy.Random`) and kept in stack state.
+- EVE model: `OPENAI_API_KEY`, in `.env.local` locally and set as a Vercel project env var when deployed. We don't use the Vercel AI Gateway, to avoid its prepaid-credit requirement.
+- Cloudflare: the Alchemy `default` profile (OAuth, in `~/.alchemy`; check with `bunx alchemy profile show`). `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_TOKEN` override it.
+- Factory: `GH_TOKEN`, a fine-grained token for this repository only (Contents and Pull requests, read/write), in `.env.local`. The sandbox signs `gh` in with it per session. `FACTORY_BASE_BRANCH` (default `main`) picks the branch the factory checks out.
+- Never put secrets in tracked files.
 
 <!-- effect-solutions:start -->
 ## Effect Best Practices

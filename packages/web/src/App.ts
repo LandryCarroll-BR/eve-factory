@@ -1,0 +1,367 @@
+import type { DashboardState } from "@climb/domain/Climber/ClimberDashboard.view"
+import { ClimberId } from "@climb/domain/Climber/Climber.id"
+import { ClimbSessionId } from "@climb/domain/ClimbSession/ClimbSession.id"
+import { PlannedWorkout } from "@climb/domain/ClimbSession/PlannedWorkout"
+import { GRADES, Grade, gradeIndex } from "@climb/domain/Grade"
+import { type Cycle, type Week, WORKOUTS, weekOn } from "@climb/domain/Training/Periodization"
+import * as Option from "effect/Option"
+import * as AsyncResult from "effect/reactivity/AsyncResult"
+import * as Schema from "effect/Schema"
+import { Command, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { ClimbingUI } from "./Climbing.ts"
+import { describeFailure, phaseClass, shortDate, workoutTitle } from "./format.ts"
+import { LogSession } from "./LogSession.ts"
+import { Setup } from "./Setup.ts"
+
+type Dashboard = DashboardState
+
+export const Tab = Schema.Literals(["Today", "Log", "Plan", "Progress"])
+export type Tab = typeof Tab.Type
+
+export const AppMessage = UiSchema.TaggedEnum({
+  ClickedTab: { tab: Tab },
+  ClickedStartSession: { plannedWorkout: Schema.NullOr(PlannedWorkout) },
+  SucceededStartSession: { sessionId: ClimbSessionId },
+  ClickedResume: { sessionId: ClimbSessionId },
+  FinishedSession: {},
+  SelectedNextBaseline: { grade: Grade },
+  ClickedSaveNextBaseline: {},
+  ClickedStopPlan: {},
+  SucceededPlanChange: { notice: Schema.String },
+  FailedCommand: { reason: Schema.String },
+})
+export type AppMessage = typeof AppMessage.Type
+
+export const AppProps = Schema.Struct({
+  climberId: ClimberId,
+  /** Names this page load's new sessions and problems, so ids are unique across reloads. */
+  seed: Schema.String,
+  /** Today's date in the climber's time zone, `YYYY-MM-DD`. */
+  today: Schema.String,
+})
+export type AppProps = typeof AppProps.Type
+
+export const AppModel = Schema.Struct({
+  tab: Tab,
+  /** The session open on the Log tab. */
+  session: Schema.NullOr(ClimbSessionId),
+  /** How many sessions this page has started, for the next session id. */
+  started: Schema.Int,
+  nextBaseline: Schema.NullOr(Grade),
+  notice: Schema.NullOr(Schema.String),
+  error: Schema.NullOr(Schema.String),
+})
+export type AppModel = typeof AppModel.Type
+
+type H = Html.H<AppMessage>
+
+const PHASE_BLURB = {
+  Capacity: "Build volume and the ability to keep climbing when tired.",
+  Strength: "Pull hard on near-max problems with full rest.",
+  Power: "Explosive, dynamic efforts. Quality over quantity.",
+  Deload: "Recover: easy climbing so the next cycle starts fresh.",
+} as const
+
+const failed = (failure: Parameters<typeof describeFailure>[0]) => AppMessage.FailedCommand({ reason: describeFailure(failure) })
+
+// VIEWS
+
+const todayView = (h: H, dashboard: Dashboard, today: string) => {
+  const plan = dashboard.plan
+  const week = plan?.status === "Active" ? weekOn(plan.current, today) : undefined
+  const open = dashboard.openSessions
+  return h.div.class("stack").children(
+    open.length > 0 &&
+      h.div.class("card stack").children(
+        h.h2("Session in progress"),
+        ...open.map((s) =>
+          h.div.key(s.sessionId).class("row spread").children(
+            h.span(`Started ${new Date(s.startedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`),
+            h.button.class("primary").on("click", AppMessage.ClickedResume({ sessionId: s.sessionId })).children("Resume"),
+          ),
+        ),
+      ),
+    plan === null
+      ? null
+      : plan.status === "Stopped"
+        ? h.div.class("card").children(h.p.class("muted").children("Your training plan is stopped."))
+        : week === undefined
+          ? h.div.class("card").children(
+              h.p(`Cycle ${plan.current.number} starts ${shortDate(plan.current.startsOn)}.`),
+            )
+          : weekCard(h, plan.current, week),
+    h.button
+      .class(open.length > 0 ? "wide" : "primary wide")
+      .on("click", AppMessage.ClickedStartSession({ plannedWorkout: null }))
+      .children("Start an unplanned session"),
+    lastSession(h, dashboard),
+  )
+}
+
+const weekCard = (h: H, cycle: Cycle, week: Week) =>
+  h.div.class("card stack").attr("aria-label", "This week").children(
+    h.div.class("row spread").children(
+      h.h2(`Week ${week.week} of ${cycle.weeks.length}`),
+      h.span.class(`badge ${phaseClass(week.phase)}`).children(week.phase),
+    ),
+    h.p.class("muted").children(PHASE_BLURB[week.phase]),
+    h.ul.class("list").children(
+      ...week.workouts.map((workout) =>
+        h.li.key(String(workout.slot)).children(
+          h.div.class("stack").style({ gap: "2px" }).children(
+            h.strong(workoutTitle(workout.type)),
+            h.span.class("muted").children(
+              workout.low === workout.high ? workout.low : `${workout.low}–${workout.high}`,
+              ` · ${WORKOUTS[workout.type].description}`,
+            ),
+          ),
+          h.button
+            .on(
+              "click",
+              AppMessage.ClickedStartSession({
+                plannedWorkout: { cycle: cycle.number, week: week.week, slot: workout.slot },
+              }),
+            )
+            .children("Start"),
+        ),
+      ),
+    ),
+  )
+
+const lastSession = (h: H, dashboard: Dashboard) => {
+  const last = dashboard.recent[0]
+  if (last === undefined) return null
+  return h.div.class("card stack").children(
+    h.h3("Last session"),
+    h.div.class("stats").children(
+      h.div(h.strong(String(last.summary.sends)), h.span.class("muted").children("sends")),
+      h.div(h.strong(String(last.summary.flashes)), h.span.class("muted").children("flashes")),
+      h.div(h.strong(last.summary.hardestSend ?? "—"), h.span.class("muted").children("hardest")),
+    ),
+    h.p.class("muted").children(`${new Date(last.finishedAt).toLocaleDateString()} · RPE ${last.rpe}`),
+  )
+}
+
+const planView = (h: H, dashboard: Dashboard, model: AppModel, today: string) => {
+  const plan = dashboard.plan
+  if (plan === null) return null
+  const cycle = plan.current
+  const now = weekOn(cycle, today)
+  const nextBaseline = model.nextBaseline ?? plan.next.baselineGrade
+  return h.div.class("stack").children(
+    h.div.class("card stack").children(
+      h.div.class("row spread").children(
+        h.h2(`Cycle ${cycle.number}`),
+        h.span.class("muted").children(`${shortDate(cycle.startsOn)} – ${shortDate(cycle.endsOn)}`),
+      ),
+      h.div.class("timeline").attr("aria-label", "Weeks").children(
+        ...cycle.weeks.map((week) =>
+          h.div
+            .key(String(week.week))
+            .class("week", phaseClass(week.phase), now?.week === week.week && "now", (now?.week ?? 0) > week.week && "past")
+            .attr("title", `Week ${week.week}: ${week.phase}, from ${shortDate(week.startsOn)}`)
+            .children(String(week.week)),
+        ),
+      ),
+      h.div.class("row").children(
+        ...(["Capacity", "Strength", "Power", "Deload"] as const).map((phase) =>
+          h.span.key(phase).class(`badge ${phaseClass(phase)}`).children(phase),
+        ),
+      ),
+      h.p.class("muted").children(
+        `Baseline ${cycle.settings.baselineGrade}, ${cycle.settings.sessionsPerWeek} sessions a week.`,
+      ),
+    ),
+    plan.status === "Active" &&
+      h.div.class("card stack").children(
+        h.h2("Next cycle"),
+        h.p.class("muted").children(
+          `Starts ${shortDate(cycle.endsOn)}. Sent a new max? Raise the baseline and the next cycle's grades follow.`,
+        ),
+        h.div.class("row").children(
+          h.select
+            .attr("aria-label", "Next baseline grade")
+            .value(nextBaseline)
+            .on("change", ({ value }) => AppMessage.SelectedNextBaseline({ grade: value as Grade }))
+            .children(...GRADES.map((g) => h.option.key(g).attr("value", g).children(g))),
+          h.button
+            .disabled(nextBaseline === plan.next.baselineGrade)
+            .on("click", AppMessage.ClickedSaveNextBaseline())
+            .children("Save"),
+        ),
+        h.button.class("link").on("click", AppMessage.ClickedStopPlan()).children("Stop the plan"),
+      ),
+  )
+}
+
+const progressView = (h: H, dashboard: Dashboard) => {
+  const weeks = dashboard.weeks.slice(-12)
+  if (weeks.length === 0) {
+    return h.div.class("card").children(h.p.class("muted").children("Finish a session to see your progress."))
+  }
+  const top = Math.max(1, ...weeks.map((w) => (w.hardestSend === null ? 0 : gradeIndex(w.hardestSend))))
+  const sendsTop = Math.max(1, ...weeks.map((w) => w.sends))
+  const totals = dashboard.weeks.reduce(
+    (t, w) => ({ sessions: t.sessions + w.sessions, sends: t.sends + w.sends, flashes: t.flashes + w.flashes }),
+    { sessions: 0, sends: 0, flashes: 0 },
+  )
+  const bars = (label: string, value: (w: (typeof weeks)[number]) => number, text: (w: (typeof weeks)[number]) => string, max: number) =>
+    h.div.class("card stack").children(
+      h.h2(label),
+      h.div.class("bars").attr("role", "img").attr("aria-label", `${label} per week`).children(
+        ...weeks.map((w) =>
+          h.div
+            .key(w.weekOf)
+            .class("bar")
+            .attr("title", `Week of ${shortDate(w.weekOf)}: ${text(w)}`)
+            .style({ height: `${Math.round((value(w) / max) * 100)}%` })
+            .children(h.span(text(w))),
+        ),
+      ),
+      h.div.class("row spread muted").style({ fontSize: "0.75rem" }).children(
+        h.span(shortDate(weeks[0]!.weekOf)),
+        h.span(shortDate(weeks[weeks.length - 1]!.weekOf)),
+      ),
+    )
+  return h.div.class("stack").children(
+    h.div.class("card stats").children(
+      h.div(h.strong(String(totals.sessions)), h.span.class("muted").children("sessions")),
+      h.div(h.strong(String(totals.sends)), h.span.class("muted").children("sends")),
+      h.div(h.strong(String(totals.flashes)), h.span.class("muted").children("flashes")),
+    ),
+    bars("Hardest send", (w) => (w.hardestSend === null ? 0 : gradeIndex(w.hardestSend)), (w) => w.hardestSend ?? "—", top),
+    bars("Sends", (w) => w.sends, (w) => String(w.sends), sendsTop),
+    h.div.class("card stack").children(
+      h.h2("Recent sessions"),
+      h.ul.class("list").children(
+        ...dashboard.recent.map((s) =>
+          h.li.key(s.sessionId).children(
+            h.span(new Date(s.finishedAt).toLocaleDateString()),
+            h.span.class("muted").children(
+              `${s.summary.sends}/${s.summary.problems} sent · ${s.summary.hardestSend ?? "—"} · RPE ${s.rpe}`,
+            ),
+          ),
+        ),
+      ),
+    ),
+  )
+}
+
+// COMPONENT
+
+/** The app: today's plan, logging a session, the cycle, and progress, all from the live dashboard. */
+export const App = Html.component({
+  name: "App",
+  props: AppProps,
+  model: AppModel,
+  message: AppMessage,
+  queries: {
+    dashboard: { query: ClimbingUI.ClimberDashboard, args: ({ props }) => ({ key: props.climberId }) },
+  },
+}).make({
+  init: () => ({ tab: "Today", session: null, started: 0, nextBaseline: null, notice: null, error: null }),
+  update: {
+    ClickedTab: ($, { tab }) => $.evolve({ tab, notice: null, error: null }),
+    ClickedStartSession: ($, { plannedWorkout }) => {
+      const sessionId = ClimbSessionId.make(`${$.props.seed}:${$.model.started}`)
+      return $.evolve({ started: $.model.started + 1, error: null }).run(
+        ClimbingUI.StartClimbSession.make({
+          input: { sessionId, climberId: $.props.climberId, plannedWorkout },
+        }).pipe(
+          Command.match({
+            onSuccess: () => AppMessage.SucceededStartSession({ sessionId }),
+            onFailure: failed,
+          }),
+        ),
+      )
+    },
+    SucceededStartSession: ($, { sessionId }) => $.evolve({ session: sessionId, tab: "Log" }),
+    ClickedResume: ($, { sessionId }) => $.evolve({ session: sessionId, tab: "Log" }),
+    FinishedSession: ($) => $.evolve({ session: null, tab: "Progress", notice: "Session saved." }),
+    SelectedNextBaseline: ($, { grade }) => $.evolve({ nextBaseline: grade }),
+    ClickedSaveNextBaseline: ($) =>
+      $.model.nextBaseline === null
+        ? $.model
+        : $.run(
+            ClimbingUI.AdjustNextCycle.make({
+              input: { climberId: $.props.climberId, baselineGrade: $.model.nextBaseline },
+            }).pipe(
+              Command.match({
+                onSuccess: () => AppMessage.SucceededPlanChange({ notice: "Next cycle updated." }),
+                onFailure: failed,
+              }),
+            ),
+          ),
+    ClickedStopPlan: ($) =>
+      $.run(
+        ClimbingUI.StopTrainingPlan.make({ input: { climberId: $.props.climberId } }).pipe(
+          Command.match({
+            onSuccess: () => AppMessage.SucceededPlanChange({ notice: "Plan stopped." }),
+            onFailure: failed,
+          }),
+        ),
+      ),
+    SucceededPlanChange: ($, { notice }) => $.evolve({ notice, nextBaseline: null }),
+    FailedCommand: ($, { reason }) => $.evolve({ error: reason }),
+  },
+  view: (h, model) => {
+    const tabs = (["Today", "Log", "Plan", "Progress"] as const).filter((tab) => tab !== "Log" || model.session !== null)
+    const content = AsyncResult.match(h.queries.dashboard, {
+      onInitial: () => h.p.class("muted").children("Loading…"),
+      onFailure: () => h.p.attr("role", "alert").children("Couldn't load your data. Reload to try again."),
+      onSuccess: ({ value }) => {
+        const dashboard = Option.getOrNull(value.state)
+        if (dashboard === null || dashboard.plan === null) {
+          if (model.tab === "Log" && model.session !== null) return logView(h, model, h.props.seed)
+          return h.div.class("stack").children(
+            Setup(h, { props: { climberId: h.props.climberId, today: h.props.today } }),
+            h.button
+              .class("wide")
+              .on("click", AppMessage.ClickedStartSession({ plannedWorkout: null }))
+              .children("Just log a session"),
+          )
+        }
+        switch (model.tab) {
+          case "Today":
+            return todayView(h, dashboard, h.props.today)
+          case "Log":
+            return logView(h, model, h.props.seed)
+          case "Plan":
+            return planView(h, dashboard, model, h.props.today)
+          case "Progress":
+            return progressView(h, dashboard)
+        }
+      },
+    })
+    return h.div.children(
+      h.header.class("header").children(
+        h.h1(model.tab === "Log" ? "Session" : model.tab),
+        h.span.class("muted").children(shortDate(h.props.today)),
+      ),
+      h.main.class("stack").children(
+        model.notice !== null && h.p.attr("role", "status").children(model.notice),
+        model.error !== null && h.p.attr("role", "alert").children(model.error),
+        content,
+      ),
+      h.nav.class("tabs").attr("aria-label", "Sections").children(
+        ...tabs.map((tab) =>
+          h.button
+            .key(tab)
+            .attr("aria-current", model.tab === tab ? "page" : "false")
+            .on("click", AppMessage.ClickedTab({ tab }))
+            .children(tab),
+        ),
+      ),
+    )
+  },
+})
+
+const logView = (h: H, model: AppModel, seed: string) =>
+  model.session === null
+    ? h.p.class("muted").children("No session open.")
+    : LogSession(h, {
+        key: model.session,
+        props: { sessionId: model.session, seed: `${seed}:${model.session}` },
+        onEmit: { Finished: () => AppMessage.FinishedSession() },
+      })

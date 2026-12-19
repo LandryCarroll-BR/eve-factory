@@ -1,0 +1,31 @@
+import * as Domain from "@alchemy.run/domain"
+import * as DateTime from "effect/DateTime"
+import * as Effect from "effect/Effect"
+import { CyclePlanned } from "./CyclePlanned.event.ts"
+import { EndCycle } from "./EndCycle.command.ts"
+import { TrainingPlan } from "./TrainingPlan.aggregate.ts"
+
+/**
+ * Whenever a cycle is planned, end it on its last day. `EndCycle` plans the
+ * next cycle, which this policy schedules in turn: that is the repeat. The id
+ * names the cycle, so a redelivered event re-arms the same command.
+ */
+export class CycleRollover extends Domain.Policy("CycleRollover", {
+  from: TrainingPlan,
+  on: [CyclePlanned],
+}) {}
+
+export const CycleRolloverLive = CycleRollover.toLayer(
+  Effect.gen(function* () {
+    const plans = yield* TrainingPlan
+    return Effect.fn(function* ({ event }) {
+      yield* plans.schedule(
+        new EndCycle({ climberId: event.climberId, cycleNumber: event.cycle.number }),
+        {
+          at: DateTime.makeUnsafe(`${event.cycle.endsOn}T00:00:00Z`),
+          commandId: `end-cycle:${event.cycle.number}`,
+        },
+      )
+    })
+  }),
+)
