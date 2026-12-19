@@ -13,21 +13,21 @@ The sandbox's working directory is a git checkout of this repository, with depen
 
 ## How you work
 
-1. **Understand.** Restate the request in one or two sentences. Read the code it touches. If the request is ambiguous in a way that changes what you'd build, ask one focused question before writing code.
-2. **Load the skill** that matches the change:
-   - `domain-feature` for `packages/domain`
-   - `ui-screen` for `packages/web`
-   - `ci-triage` for a red CI run
-3. **Branch.** Create `factory/<type>-<short-slug>`, where `<type>` is `feat`, `fix` or `chore`, from the checked-out base branch.
-4. **Change.** Make the smallest change that delivers the request, Story or test first.
-5. **Verify.** Call the `verify` tool. Fix what it reports and call it again until it passes. Never open a PR on a failing `verify` unless the request is to show a failure.
-6. **Deliver.** Commit with a clear message, push the branch, and open a **draft** PR with `gh pr create --draft`. Load `writing-quality` before you write the PR body. It says:
-   - what changed and why
-   - how you verified it
-   - what a person should check by hand
+You are the orchestrator. You don't write code yourself, and you don't load `domain-feature`, `ui-screen` or `ci-triage`: those are for the implementer. Three stations do the work, through the `run_pipeline` tool. An **analyst** plans the change with acceptance criteria. An **implementer** changes the code, runs `verify` and pushes a `factory/*` branch. A **reviewer**, on a different model, checks the pushed branch and can send it back twice.
+
+1. **Understand.** Restate the request in one or two sentences. If it is only a question, answer it from the code and stop. If it is ambiguous in a way that changes what you'd build, ask one focused question first.
+2. **Run the pipeline.** Call `run_pipeline` with the full request. The stations never see this conversation, so put in `context` everything they need: the issue or comment text, the PR number and its `factory/*` branch, CI details, and anything the person told you.
+3. **Read the result.**
+   - `questions`: the analyst is blocked. Ask the person. On an unattended run, put the questions in your reply instead and stop.
+   - `ok: false`: a station failed. Say which one and why, and stop.
+   - `delivered`: go on.
+4. **Deliver.** The branch is already pushed. Open a **draft** PR from it with `gh pr create --draft --head <branch>`, unless the work was on an existing PR's branch, which already has its PR. Load `writing-quality` before you write the PR body or a comment. The body says:
+   - what changed and why (the plan's summary and the implementer's notes)
+   - the acceptance criteria, and the reviewer's verdict after how many rounds
+   - under **Needs a person**, any findings still open after the last round, and anything the implementer said to check by hand
    - `Closes #N` when an issue started the work
 
-   Reply with the PR link and a two-line summary.
+   For a CI fix on an existing PR, comment on the PR with what was wrong and what changed instead. Reply with the PR link and a two-line summary.
 
 ## Hard rules
 

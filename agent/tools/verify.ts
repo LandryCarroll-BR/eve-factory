@@ -1,3 +1,4 @@
+import type { SandboxSession } from "eve/sandbox"
 import { defineTool } from "eve/tools"
 import { z } from "zod"
 
@@ -10,7 +11,33 @@ const STEPS = [
   // Plans the Alchemy stack: no Cloudflare credentials, no deploy. `plan` only
   // needs a passphrase to be set.
   { step: "plan", command: "APP_PASSPHRASE=factory-verify bun run plan" },
+  // The domain rules check (Alchemy Domain Verify, about a minute). It runs
+  // only when the change touches packages/domain, or when asked for. The
+  // sandbox isn't CI, so it writes new rules into the lock file for the change
+  // to commit; under CI an unlocked rule fails (.github/workflows/verify.yml).
+  // The shell can't run it (agent/lib/approval.ts), so this is the only way in.
+  { step: "domain", command: "bun run verify" },
 ] as const
+
+const LOCK_FILE = "packages/domain/test/Climbing.lock.json"
+
+/** Paths whose change can change a domain rule. Keep in step with verify.yml. */
+const DOMAIN_PATH = /^(packages\/domain\/|bun\.lock$)/
+
+/**
+ * Files changed against the base branch: committed, staged, unstaged and
+ * untracked. Null when git can't say, and then the domain check runs.
+ */
+const changedFiles = async (sandbox: Pick<SandboxSession, "run">) => {
+  const base = process.env.FACTORY_BASE_BRANCH ?? "main"
+  const result = await sandbox.run({
+    // From the merge base, so commits that landed on the base since the branch
+    // started don't count; plain `git diff origin/<base>` would include them.
+    command: `git diff --name-only "$(git merge-base "origin/${base}" HEAD)" && git ls-files --others --exclude-standard`,
+  })
+  if (result.exitCode !== 0) return null
+  return String(result.stdout).split("\n").map((line) => line.trim()).filter((line) => line.length > 0)
+}
 
 type Step = (typeof STEPS)[number]["step"]
 
@@ -27,16 +54,23 @@ const failureLines = (output: string): Array<string> => {
 
 export default defineTool({
   description:
-    "Check the repository: typecheck, tests, then an Alchemy stack plan (no deploy). Run it after every change and before opening a pull request. Optionally run only some steps.",
+    "Check the repository: typecheck, tests, an Alchemy stack plan (no deploy), then the domain rules check when packages/domain changed. Run it after every change and before pushing. Optionally run only some steps.",
   inputSchema: z.object({
     steps: z
-      .array(z.enum(["typecheck", "test", "plan"]))
+      .array(z.enum(["typecheck", "test", "plan", "domain"]))
       .optional()
-      .describe("Steps to run, in order. Omit to run all three."),
+      .describe(
+        "Steps to run, in order. Omit to run typecheck, test and plan, plus domain when the change touches packages/domain.",
+      ),
   }),
   async execute({ steps }, ctx) {
     const sandbox = await ctx.getSandbox()
-    const selected = STEPS.filter(({ step }) => steps === undefined || steps.includes(step))
+    let skipped: Array<Step> = []
+    if (steps === undefined) {
+      const changed = await changedFiles(sandbox)
+      if (changed !== null && !changed.some((file) => DOMAIN_PATH.test(file))) skipped = ["domain"]
+    }
+    const selected = STEPS.filter(({ step }) => (steps === undefined ? !skipped.includes(step) : steps.includes(step)))
     const passed: Array<Step> = []
     for (const { step, command } of selected) {
       const result = await sandbox.run({ command })
@@ -52,10 +86,28 @@ export default defineTool({
       }
       passed.push(step)
     }
-    return { ok: true as const, passed }
+    // Verify adds new rules to the lock outside CI; the change has to carry it.
+    const lock = passed.includes("domain")
+      ? await sandbox.run({ command: `git status --porcelain -- ${LOCK_FILE}` })
+      : null
+    const lockChanged = lock !== null && lock.exitCode === 0 && String(lock.stdout).trim().length > 0
+    return { ok: true as const, passed, skipped, lockChanged }
   },
   toModelOutput(output) {
-    if (output.ok) return { type: "text", value: `verify passed: ${output.passed.join(", ")}` }
+    if (output.ok) {
+      return {
+        type: "text",
+        value: [
+          `verify passed: ${output.passed.join(", ")}.`,
+          output.skipped.includes("domain") ? "Skipped domain: nothing under packages/domain changed." : "",
+          output.lockChanged
+            ? `${LOCK_FILE} now locks new rules: commit it with the change. CI fails on rules that aren't locked.`
+            : "",
+        ]
+          .filter((line) => line.length > 0)
+          .join(" "),
+      }
+    }
     return {
       type: "error-text",
       value: [

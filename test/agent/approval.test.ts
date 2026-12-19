@@ -1,7 +1,7 @@
 import type { SessionAuthContext } from "eve/context"
 import type { ApprovalContext } from "eve/tools/approval"
 import { describe, expect, it } from "vitest"
-import { factoryApproval } from "../../agent/lib/approval.ts"
+import { factoryApproval, implementerApproval, readOnlyApproval } from "../../agent/lib/approval.ts"
 import {
   intakeIssueNumber,
   isAutonomous,
@@ -22,14 +22,15 @@ const unattended = stampAutonomous(person, 42)
 
 // The policy reads only the tool call and the current caller. Outside a real
 // session `once()` has no ledger to read and always asks.
-const decide = (auth: SessionAuthContext | null, toolName: string, toolInput: Record<string, unknown>) =>
-  factoryApproval({
+const decideWith = (policy: typeof factoryApproval) => (auth: SessionAuthContext | null, toolName: string, toolInput: Record<string, unknown>) =>
+  policy({
     toolName,
     toolInput,
     callId: "call-1",
     abortSignal: new AbortController().signal,
     session: { id: "s-1", auth: { current: auth, initiator: auth }, turn: { id: "t-1" } },
   } as unknown as ApprovalContext)
+const decide = decideWith(factoryApproval)
 
 const bash = (auth: SessionAuthContext | null, command: string) => decide(auth, "bash", { command })
 const kind = (status: unknown) => (typeof status === "object" && status !== null ? (status as { type: string }).type : status)
@@ -47,6 +48,8 @@ describe("factoryApproval", () => {
       "git push origin --delete factory/feat-x",
       "gh pr merge 12 --squash",
       "bun run deploy",
+      "bun run verify",
+      "cd packages/domain && bun run verify",
       "bunx alchemy deploy --stage prod",
       "vercel deploy --prod",
       "eve deploy",
@@ -142,5 +145,60 @@ describe("trust", () => {
 
   it("ignores bots", () => {
     expect(mentionsBot({ author: { ...human, type: "Bot" }, body: "@climb-factory" }, "climb-factory")).toBe(false)
+  })
+})
+
+describe("station policies", () => {
+  const readOnly = decideWith(readOnlyApproval)
+  const implementer = decideWith(implementerApproval)
+
+  describe.each([
+    ["attended", person],
+    ["unattended", unattended],
+  ])("%s", (_, auth) => {
+    it.each(["write_file", "edit_file"])("read-only stations can't %s", (tool) => {
+      expect(kind(readOnly(auth, tool, { path: "packages/domain/src/x.ts", content: "" }))).toBe("denied")
+    })
+
+    it.each([
+      "git commit -m wip",
+      "git push -u origin factory/feat-x",
+      "git checkout -b factory/feat-x",
+      "git reset --hard HEAD~1",
+      "gh pr create --draft --title x --body y",
+      "gh pr comment 12 --body hi",
+      "gh api -X DELETE repos/o/r/git/refs/heads/x",
+    ])("read-only stations can't run %j", (command) => {
+      expect(kind(readOnly(auth, "bash", { command }))).toBe("denied")
+    })
+
+    it.each([
+      "git fetch origin",
+      "git worktree add --detach /tmp/review-abc origin/factory/feat-x",
+      "git diff origin/main...origin/factory/feat-x",
+      "git log --oneline -5",
+      "gh pr view 12 --json headRefName",
+      "cat AGENTS.md",
+    ])("read-only stations may run %j", (command) => {
+      expect(readOnly(auth, "bash", { command })).toBeUndefined()
+    })
+
+    it.each(["gh pr create --draft --title x --body y", "gh pr create --title x"])(
+      "the implementer can't open a PR: %j",
+      (command) => {
+        expect(kind(implementer(auth, "bash", { command }))).toBe("denied")
+      },
+    )
+
+    it.each(["git checkout -b factory/feat-x", "git commit -m 'Add wall angle'", "git push -u origin factory/feat-x"])(
+      "the implementer may run %j",
+      (command) => {
+        expect(implementer(auth, "bash", { command })).toBeUndefined()
+      },
+    )
+
+    it("the implementer keeps the factory's denials", () => {
+      expect(kind(implementer(auth, "bash", { command: "git push origin main" }))).toBe("denied")
+    })
   })
 })
