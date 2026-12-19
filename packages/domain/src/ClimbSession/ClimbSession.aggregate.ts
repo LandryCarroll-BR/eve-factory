@@ -55,6 +55,11 @@ export class ClimbSession extends Domain.Aggregate("ClimbSession", {
     AttemptsFitOutcomes: (s) =>
       s._tag !== "Active" || s.problems.every((p) => attemptsProblem(p.outcome, p.attempts) === null),
   },
+  transitions: {
+    AFinishedSessionStaysFinished: ({ before, after }) => before._tag !== "Finished" || after._tag === "Finished",
+    TheClimberNeverChanges: ({ before, after }) =>
+      before._tag === "NotStarted" || (after._tag !== "NotStarted" && after.climberId === before.climberId),
+  },
   commands: [StartClimbSession, LogProblem, RemoveProblem, FinishClimbSession],
   keyOf: (command) => command.sessionId,
   decide: {

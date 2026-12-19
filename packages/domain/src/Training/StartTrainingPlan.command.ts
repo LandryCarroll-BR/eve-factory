@@ -7,6 +7,7 @@ import { SignedIn } from "../SignedIn.middleware.ts"
 import { CycleLengthOutOfRange } from "./CycleLengthOutOfRange.rejection.ts"
 import { CyclePlanned } from "./CyclePlanned.event.ts"
 import { IsoDate, PhaseWeeks, SessionsPerWeek } from "./Periodization.ts"
+import { StartsTooEarly } from "./StartsTooEarly.rejection.ts"
 
 export class PlanAlreadyActive extends Domain.Rejection("PlanAlreadyActive") {}
 
@@ -27,10 +28,10 @@ export class StartTrainingPlan extends Domain.Command(
       weeks: Schema.optionalKey(PhaseWeeks),
     },
     events: [CyclePlanned],
-    rejects: [NotYours, PlanAlreadyActive, CycleLengthOutOfRange],
+    rejects: [NotYours, PlanAlreadyActive, CycleLengthOutOfRange, StartsTooEarly],
   },
   {
     description:
-      "Start a repeating training plan: capacity, strength, power, then deload, about 3-4 months per cycle. The baseline grade is the hardest V-grade the climber sends reliably today.",
+      "Start a repeating training plan: capacity, strength, power, then deload, about 3-4 months per cycle. The baseline grade is the hardest V-grade the climber sends reliably today. The start may be at most a week ago.",
   },
 ) {}
