@@ -103,6 +103,20 @@ describe("factoryApproval", () => {
       expect(kind(decide(unattended, "edit_file", { path: ".github/workflows/ci.yml" }))).toBe("denied")
     })
   })
+
+  describe("repo brain", () => {
+    it.each(["brain__save_memory", "brain__remove_memory"])("denies %s on unattended runs", (tool) => {
+      expect(kind(decide(unattended, tool, { text: "x", index: 0 }))).toBe("denied")
+    })
+
+    it.each(["brain__save_memory", "brain__remove_memory"])("lets attended runs call %s", (tool) => {
+      expect(decide(person, tool, { text: "x", index: 0 })).toBeUndefined()
+    })
+
+    it("leaves another slot's save tool alone", () => {
+      expect(decide(unattended, "notes__save_memory", { text: "x" })).toBeUndefined()
+    })
+  })
 })
 
 describe("trust", () => {

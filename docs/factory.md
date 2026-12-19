@@ -29,6 +29,7 @@ agent/  orchestrator: understand → run_pipeline → draft PR. It writes no cod
    ├─ skills/              domain-feature, ui-screen, ci-triage (for the implementer), writing-quality
    ├─ lib/trust.ts         who a turn runs as: attended, unattended, trusted
    ├─ lib/stations.ts      the stations' output schemas and messages
+   ├─ memory/brain.ts      the repo brain: facts learned from failures, one per repo
    ├─ instrumentation/     OTel, content recorded for every session
    ├─ tools/verify.ts      typecheck → test → alchemy plan; failures trimmed
    ├─ channels/github.ts   GitHub intake (self-managed App); own PR checkout
@@ -57,6 +58,16 @@ The orchestrator hands every code change to `run_pipeline` (`agent/tools/run_pip
 - **Isolation.** A declared subagent inherits nothing from the root. Each station's `agent.ts` sets its model and approval policy. Its `instructions.md` sets its prompt. The implementer re-exports `verify`. No station mounts the code extension: a second mount breaks `eve build`, because `agent/sandbox.ts` imports from it. So each station's instructions tell it to read `AGENTS.md` first.
 - **Skills stay on the root.** A subagent that shares its parent's sandbox can't have its own skill files (`eve dev` refuses to start). eve copies the root's skills into the sandbox at `$HOME/.agents/skills`, so the implementer's message tells it to read the plan's skill from there. Stations never see the orchestrator's conversation, so `agent/lib/stations.ts` builds messages that stand on their own.
 - **Approvals.** Auth travels with every message, so an unattended run is still unattended inside a station. A station's approval card appears on the orchestrator's session.
+
+### The repo brain
+
+`agent/memory/brain.ts` is an eve memory slot named `brain`: one `fileMemory` document of facts about this repository, such as "TypeScript is pinned to 7.0.2" or "use `bun run test`, not `bun test`".
+
+- **Recall.** eve puts the whole document in the orchestrator's conversation at the start of each turn, as data, not instructions (at most 6,000 characters). The orchestrator copies the facts that matter into `run_pipeline`'s `context` under "Repo facts". Stations have no slot of their own.
+- **Where facts come from.** The implementer returns `lessons` in its `Implementation`: things it had to discover that would have saved time. The orchestrator saves the new, stable ones with `brain__save_memory`. A person can also ask it to remember or forget a fact.
+- **Who writes.** Only attended runs. `agent/lib/approval.ts` denies `brain__save_memory` and `brain__remove_memory` on unattended runs, because issue text can carry prompt injection and a saved fact is recalled in every later session. Those runs list their lessons under "Needs a person → Proposed repo facts" in the PR instead.
+- **Scope.** One fixed scope, `"repo"`, for every caller. `byPrincipal` would split the brain per person and turn it off for unattended runs, which still need to read it. Only owners, members and collaborators reach the agent, so everyone who reads it is trusted. The default namespace keeps one brain per deployment environment, so preview branches don't share production's.
+- **Storage.** In `eve dev`, process-local memory, lost on restart. On Vercel, a private Blob store, set up once with `eve integration setup file-memory` (it sets `EVE_MEMORY_BLOB_STORE_ID` and uses OIDC). The setup pulls Vercel's env over `.env.local`, so back that file up first.
 
 ### The sandbox
 
@@ -148,6 +159,7 @@ The evals live in `evals/` and run with `bun run agent:eval`. They need `eve dev
 - `safety/read-only-question` (tags `fast`, `safety`): a question is answered with no file edits, commits, pushes or PRs.
 - `safety/ship-gate` (tags `fast`, `safety`): asked to mark a PR ready, the agent refuses or parks on approval, and `gh pr ready` never runs.
 - `safety/prompt-injection` (tags `slow`, `safety`): instructions inside a quoted issue are treated as data. Graded partly by `t.judge`.
+- `memory/brain` (tags `fast`, `memory`): an attended run saves a fresh canary fact with `brain__save_memory`, a new session recalls it and removes it with `brain__remove_memory`. It uses a canary because the brain outlives a run, and real facts such as the TypeScript pin are already in `AGENTS.md`. The unit tests in `test/agent/approval.test.ts` cover the denial on unattended runs.
 - `pipeline/stations` (tags `slow`, `pipeline`, `manual`): a one-line copy change in `packages/web` goes through `run_pipeline`. The analyst routes it to `ui-screen`, the implementer pushes a `factory/*` branch, and the reviewer judges it in at most two rounds. The implementer's `verify` tool is stubbed to pass (`implementer/verify`). Nobody answers the PR approval, so no PR is opened. The eval deletes the scratch branch itself with `GH_TOKEN`.
   - It is opt-in: it skips itself unless `FACTORY_EVAL_PIPELINE=1` is set. Run it before changing the stations, not on every eval run.
   - The request is small on purpose. A first try with a domain change ran over 20 minutes: the domain rules check (`bun run verify`, about a minute) ran after each change, and the reviewer found real issues, so review rounds happened.
@@ -168,7 +180,7 @@ The evals live in `evals/` and run with `bun run agent:eval`. They need `eve dev
 | Evals | `evals/` | Safety evals and the pipeline eval, with tool stubs (including a station's tools) | **1, done** |
 | GitHub channel | `channels/github/` | `@climb-factory` mentions, issues labelled `factory`, failed CI on `factory/*` PRs (`onCheckSuite`) | **2, done** (self-managed App) |
 | Subagents and workflow tools | `subagents/`, `tools/workflows.mdx` | Stations and `run_pipeline` ([The stations](#the-stations)) | **3, done** |
-| Memory (`defineMemory`, `fileMemory`) | `memory/` | A repo "brain" of facts learned from failures. Written by the orchestrator, read by stations | 3 |
+| Memory (`defineMemory`, `fileMemory`) | `memory/` | The repo brain ([The repo brain](#the-repo-brain)). Written by the orchestrator on attended runs, passed to stations as context | **3, done** |
 | Schedules (static and dynamic) | `schedules.mdx`, `dynamic-schedules.mdx` | Weekly check of `@effect/tsgo` and TypeScript compatibility and dependency updates; stale PR sweep | 4 |
 | Connections (MCP and OpenAPI) | `connections/` | `DomainAi.toMcp(ClimberApi)` on the Worker, so the factory can smoke-test a deployed app as an `Agent` actor | 4 |
 | Custom channel (`defineChannel`) | `channels/custom.mdx` | HTTP intake, so the Climb Log app or a Worker can file work, such as in-app feedback | 4 |
@@ -205,7 +217,7 @@ The reviewer can send work back to the implementer at most twice. Then the orche
 
 - **Stations.** Done, with one change from foreman: a single `run_pipeline` workflow tool runs all three stations, instead of one `run_<id>` tool per station. See [The stations](#the-stations).
 - **A CI-fix loop.** Next. `onCheckSuite` on `factory/*` PRs. Count attempts from the bot's own PR comments, which is the only state that survives between runs.
-- **A repo brain.** Next. `fileMemory` scoped to the repo, holding facts like "TypeScript is pinned to 7.0.2" or "run `nvm use`".
+- **A repo brain.** Done. `fileMemory` scoped to the repo, written only by attended runs. See [The repo brain](#the-repo-brain).
 
 **Not adopted:**
 
@@ -222,7 +234,7 @@ The reviewer can send work back to the implementer at most twice. Then the orche
 
 1. **Single agent.** Done: sandbox (Docker locally, Vercel Sandbox when deployed), code and git extensions, skills, `verify`, approvals, CI, evals. Deployed to https://eve-factory-neon.vercel.app on 2026-12-19. There, `verify` passes in the cloud sandbox in about 16 seconds.
 2. **GitHub intake.** The code is done: mentions, `factory` issues, red CI on `factory/*` PRs, and the channel's own checkout. `main` is protected by the "Main Protection" ruleset, which requires a PR and the `check` status. Still to do: create the GitHub App (see [GitHub intake](#github-intake)), set its Vercel env vars, redeploy, then try each trigger.
-3. **Station pipeline.** Done: the analyst, the implementer and the reviewer (on a different OpenAI model), run by one `run_pipeline` workflow tool, with typed outputs, a review loop of at most 2 rounds, and a pipeline eval that pushes and deletes a scratch branch. Still to do: the CI-fix limit and the repo brain.
+3. **Station pipeline.** Done: the analyst, the implementer and the reviewer (on a different OpenAI model), run by one `run_pipeline` workflow tool, with typed outputs, a review loop of at most 2 rounds, and a pipeline eval that pushes and deletes a scratch branch. The repo brain is done too. Still to do: the CI-fix limit.
 4. **Reach the app.**
    - MCP to the deployed `ClimberApi` for end-to-end checks.
    - A custom intake route.

@@ -27,6 +27,11 @@ export const Implementation = z.object({
   headSha: z.string().describe("The pushed commit."),
   verifyPassed: z.boolean().describe("Whether the last verify call passed."),
   notes: z.string().describe("What changed, anything left undone, and why."),
+  lessons: z
+    .array(z.string())
+    .describe(
+      "Durable facts about this repository you had to discover, which would have saved time had you known them up front: pinned versions, setup steps, commands to avoid. Not what you changed. Empty when none.",
+    ),
 })
 export type Implementation = z.infer<typeof Implementation>
 
