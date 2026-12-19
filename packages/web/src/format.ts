@@ -1,5 +1,5 @@
-import type { Phase, WorkoutType } from "@climb/domain/Training/Periodization"
-import { WORKOUTS } from "@climb/domain/Training/Periodization"
+import type { Day, Phase, WorkoutType } from "@climb/domain/Training/Periodization"
+import { isoOf, WORKOUTS } from "@climb/domain/Training/Periodization"
 
 /** A short reason for a failed command: the rejection's tag (and its reason when it has one). */
 export const describeFailure = (
@@ -25,3 +25,6 @@ export const localToday = (now: Date): string => {
   const pad = (n: number) => String(n).padStart(2, "0")
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
 }
+
+/** A short label for a plan day, such as "Jan 4". */
+export const shortDay = (day: Day): string => shortDate(isoOf(day))

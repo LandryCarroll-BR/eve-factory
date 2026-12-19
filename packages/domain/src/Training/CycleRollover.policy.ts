@@ -3,6 +3,7 @@ import * as DateTime from "effect/DateTime"
 import * as Effect from "effect/Effect"
 import { CyclePlanned } from "./CyclePlanned.event.ts"
 import { EndCycle } from "./EndCycle.command.ts"
+import { dayStartMillis } from "./Periodization.ts"
 import { TrainingPlan } from "./TrainingPlan.aggregate.ts"
 
 /**
@@ -22,7 +23,7 @@ export const CycleRolloverLive = CycleRollover.toLayer(
       yield* plans.schedule(
         new EndCycle({ climberId: event.climberId, cycleNumber: event.cycle.number }),
         {
-          at: DateTime.makeUnsafe(`${event.cycle.endsOn}T00:00:00Z`),
+          at: DateTime.makeUnsafe(dayStartMillis(event.cycle.endsOn)),
           commandId: `end-cycle:${event.cycle.number}`,
         },
       )

@@ -9,6 +9,7 @@
     "prepare": "effect-tsgo patch --typescript --no-oxlint",
     "typecheck": "tsc -b && tsc -p tsconfig.stack.json",
     "test": "vitest run",
+    "verify": "cd packages/domain && vitest run --config vitest.verify.config.ts",
     "dev": "alchemy dev",
     "plan": "alchemy plan",
     "deploy": "alchemy deploy --stage prod --env-file .env.local",

@@ -1,6 +1,6 @@
 import { ClimberId } from "@climb/domain/Climber/Climber.id"
 import { GRADES, Grade } from "@climb/domain/Grade"
-import { DEFAULT_WEEKS, totalWeeks } from "@climb/domain/Training/Periodization"
+import { DEFAULT_WEEKS, dayOf, totalWeeks } from "@climb/domain/Training/Periodization"
 import * as Schema from "effect/Schema"
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -42,7 +42,7 @@ export const Setup = Html.component({
         ClimbingUI.StartTrainingPlan.make({
           input: {
             climberId: $.props.climberId,
-            startsOn: $.model.startsOn,
+            startsOn: dayOf($.model.startsOn),
             baselineGrade: $.model.baselineGrade,
             sessionsPerWeek: $.model.sessionsPerWeek,
           },

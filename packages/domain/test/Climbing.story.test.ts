@@ -12,7 +12,7 @@ import { InvalidAttempts, LogProblem, ProblemLogged } from "../src/ClimbSession/
 import { NotStarted } from "../src/ClimbSession/NotStarted.rejection.ts"
 import { type Problem, ProblemId } from "../src/ClimbSession/Problem.ts"
 import { ProblemRemoved, RemoveProblem } from "../src/ClimbSession/RemoveProblem.command.ts"
-import { ClimbSessionStarted, StartClimbSession } from "../src/ClimbSession/StartClimbSession.command.ts"
+import { AlreadyStarted, ClimbSessionStarted, StartClimbSession } from "../src/ClimbSession/StartClimbSession.command.ts"
 import { CurrentActor } from "../src/CurrentActor.context.ts"
 import { NotYours } from "../src/NotYours.rejection.ts"
 import { AdjustNextCycle, NextCycleAdjusted } from "../src/Training/AdjustNextCycle.command.ts"
@@ -20,8 +20,9 @@ import { CycleLengthOutOfRange } from "../src/Training/CycleLengthOutOfRange.rej
 import { CyclePlanned } from "../src/Training/CyclePlanned.event.ts"
 import { CycleEnded } from "../src/Training/EndCycle.command.ts"
 import { NoActivePlan } from "../src/Training/NoActivePlan.rejection.ts"
-import { DEFAULT_WEEKS, generateCycle } from "../src/Training/Periodization.ts"
+import { DEFAULT_WEEKS, dayOf, generateCycle, isoOf } from "../src/Training/Periodization.ts"
 import { PlanAlreadyActive, StartTrainingPlan } from "../src/Training/StartTrainingPlan.command.ts"
+import { StartsTooEarly } from "../src/Training/StartsTooEarly.rejection.ts"
 import { StopTrainingPlan, TrainingPlanStopped } from "../src/Training/StopTrainingPlan.command.ts"
 import { TrainingPlan } from "../src/Training/TrainingPlan.aggregate.ts"
 
@@ -140,21 +141,78 @@ describe("ClimbSession", () => {
       then(s1, new ProblemLogged({ problem: flash })),
     ),
   )
+
+  it.effect("refuses starting a session twice", () =>
+    story(
+      as(climber("me")),
+      when(new StartClimbSession({ sessionId: s1.id, climberId: me, plannedWorkout: null })),
+      then(s1, started),
+      when(new StartClimbSession({ sessionId: s1.id, climberId: me, plannedWorkout: null })),
+      rejected(new AlreadyStarted()),
+    ),
+  )
+
+  it.effect("refuses removing a problem or finishing before the start, and removing after the finish", () =>
+    story(
+      as(climber("me")),
+      when(new RemoveProblem({ sessionId: s1.id, problemId: flash.problemId })),
+      rejected(new NotStarted()),
+      when(new FinishClimbSession({ sessionId: s1.id, rpe: 5, notes: null })),
+      rejected(new NotStarted()),
+      given(s1, started, new ProblemLogged({ problem: flash })),
+      when(new FinishClimbSession({ sessionId: s1.id, rpe: 5, notes: null })),
+      then(
+        s1,
+        new ClimbSessionFinished({
+          climberId: me,
+          plannedWorkout: null,
+          rpe: 5,
+          notes: null,
+          summary: { problems: 1, attempts: 1, sends: 1, flashes: 1, hardestSend: "V4" },
+        }),
+      ),
+      replied({ summary: { problems: 1, attempts: 1, sends: 1, flashes: 1, hardestSend: "V4" as const } }),
+      when(new RemoveProblem({ sessionId: s1.id, problemId: flash.problemId })),
+      rejected(new AlreadyFinished()),
+    ),
+  )
+
+  it.effect("only the climber or an agent may finish a session", () =>
+    story(
+      given(s1, started),
+      as(climber("someone-else")),
+      when(new FinishClimbSession({ sessionId: s1.id, rpe: 8, notes: null })),
+      rejected(new NotYours()),
+      as(agent("coach")),
+      when(new FinishClimbSession({ sessionId: s1.id, rpe: 8, notes: "logged by the coach" })),
+      then(
+        s1,
+        new ClimbSessionFinished({
+          climberId: me,
+          plannedWorkout: null,
+          rpe: 8,
+          notes: "logged by the coach",
+          summary: { problems: 0, attempts: 0, sends: 0, flashes: 0, hardestSend: null },
+        }),
+      ),
+      replied({ summary: { problems: 0, attempts: 0, sends: 0, flashes: 0, hardestSend: null } }),
+    ),
+  )
 })
 
 describe("TrainingPlan", () => {
   const settings = { baselineGrade: "V5", sessionsPerWeek: 3, weeks: DEFAULT_WEEKS } as const
-  const cycle1 = generateCycle(1, "2027-01-04", settings)
+  const cycle1 = generateCycle(1, dayOf("2027-01-04"), settings)
 
   it.effect("starts a cycle, then each cycle starts the next when it ends", () => {
     const adjusted = { ...settings, baselineGrade: "V6" } as const
-    const cycle2 = generateCycle(2, "2027-04-12", adjusted)
-    const cycle3 = generateCycle(3, "2027-07-19", adjusted)
+    const cycle2 = generateCycle(2, dayOf("2027-04-12"), adjusted)
+    const cycle3 = generateCycle(3, dayOf("2027-07-19"), adjusted)
     return story(
       as(climber("me")),
       clock("2027-01-03T12:00:00Z"),
       when(
-        new StartTrainingPlan({ climberId: me, startsOn: "2027-01-04", baselineGrade: "V5", sessionsPerWeek: 3 }),
+        new StartTrainingPlan({ climberId: me, startsOn: dayOf("2027-01-04"), baselineGrade: "V5", sessionsPerWeek: 3 }),
       ),
       then(plan, new CyclePlanned({ climberId: me, cycle: cycle1 })),
       view(ClimberDashboard, me, { plan: { status: "Active", current: cycle1, next: settings } }),
@@ -175,7 +233,7 @@ describe("TrainingPlan", () => {
       as(climber("me")),
       clock("2027-01-03T12:00:00Z"),
       when(
-        new StartTrainingPlan({ climberId: me, startsOn: "2027-01-04", baselineGrade: "V5", sessionsPerWeek: 3 }),
+        new StartTrainingPlan({ climberId: me, startsOn: dayOf("2027-01-04"), baselineGrade: "V5", sessionsPerWeek: 3 }),
       ),
       then(plan, new CyclePlanned({ climberId: me, cycle: cycle1 })),
       when(new StopTrainingPlan({ climberId: me })),
@@ -195,7 +253,7 @@ describe("TrainingPlan", () => {
       when(
         new StartTrainingPlan({
           climberId: me,
-          startsOn: "2027-01-04",
+          startsOn: dayOf("2027-01-04"),
           baselineGrade: "V5",
           sessionsPerWeek: 3,
           weeks: { capacity: 2, strength: 2, power: 2, deload: 1 },
@@ -203,16 +261,86 @@ describe("TrainingPlan", () => {
       ),
       rejected(new CycleLengthOutOfRange({ totalWeeks: 7, min: 12, max: 17 })),
       when(
-        new StartTrainingPlan({ climberId: me, startsOn: "2027-01-04", baselineGrade: "V5", sessionsPerWeek: 3 }),
+        new StartTrainingPlan({ climberId: me, startsOn: dayOf("2027-01-04"), baselineGrade: "V5", sessionsPerWeek: 3 }),
       ),
       then(plan, new CyclePlanned({ climberId: me, cycle: cycle1 })),
       when(
-        new StartTrainingPlan({ climberId: me, startsOn: "2027-01-04", baselineGrade: "V5", sessionsPerWeek: 3 }),
+        new StartTrainingPlan({ climberId: me, startsOn: dayOf("2027-01-04"), baselineGrade: "V5", sessionsPerWeek: 3 }),
       ),
       rejected(new PlanAlreadyActive()),
       as(climber("someone-else")),
       when(new StopTrainingPlan({ climberId: me })),
       rejected(new NotYours()),
+    ),
+  )
+
+  it.effect("refuses adjusting the next cycle outside 3-4 months, or for another climber", () =>
+    story(
+      as(climber("me")),
+      clock("2027-01-03T12:00:00Z"),
+      when(
+        new StartTrainingPlan({ climberId: me, startsOn: dayOf("2027-01-04"), baselineGrade: "V5", sessionsPerWeek: 3 }),
+      ),
+      then(plan, new CyclePlanned({ climberId: me, cycle: cycle1 })),
+      when(new AdjustNextCycle({ climberId: me, weeks: { capacity: 6, strength: 6, power: 5, deload: 1 } })),
+      rejected(new CycleLengthOutOfRange({ totalWeeks: 18, min: 12, max: 17 })),
+      as(climber("someone-else")),
+      when(new AdjustNextCycle({ climberId: me, baselineGrade: "V6" })),
+      rejected(new NotYours()),
+      view(ClimberDashboard, me, { plan: { status: "Active", current: cycle1, next: settings } }),
+    ),
+  )
+
+  it.effect("a restarted plan numbers on from the last cycle, and the old cycle's end does nothing", () => {
+    const restarted = generateCycle(2, dayOf("2027-02-01"), settings)
+    const after = generateCycle(3, restarted.endsOn, settings)
+    return story(
+      as(climber("me")),
+      clock("2027-01-03T12:00:00Z"),
+      when(
+        new StartTrainingPlan({ climberId: me, startsOn: dayOf("2027-01-04"), baselineGrade: "V5", sessionsPerWeek: 3 }),
+      ),
+      then(plan, new CyclePlanned({ climberId: me, cycle: cycle1 })),
+      clock("2027-01-20T12:00:00Z"),
+      when(new StopTrainingPlan({ climberId: me })),
+      then(plan, new TrainingPlanStopped()),
+      when(
+        new StartTrainingPlan({ climberId: me, startsOn: dayOf("2027-02-01"), baselineGrade: "V5", sessionsPerWeek: 3 }),
+      ),
+      then(plan, new CyclePlanned({ climberId: me, cycle: restarted })),
+      // Cycle 1's scheduled end fires, but cycle 2 is current: nothing happens.
+      clock(`${isoOf(cycle1.endsOn)}T00:00:00Z`),
+      then(plan),
+      clock(`${isoOf(restarted.endsOn)}T00:00:00Z`),
+      then(plan, new CycleEnded({ cycleNumber: 2 }), new CyclePlanned({ climberId: me, cycle: after })),
+    )
+  })
+
+  it.effect("a plan may start at most a week back, so its first cycle never ends in the past", () =>
+    story(
+      as(climber("me")),
+      clock("2027-01-20T12:00:00Z"),
+      when(
+        new StartTrainingPlan({ climberId: me, startsOn: dayOf("2027-01-12"), baselineGrade: "V5", sessionsPerWeek: 3 }),
+      ),
+      rejected(new StartsTooEarly({ earliest: dayOf("2027-01-13") })),
+      when(
+        new StartTrainingPlan({ climberId: me, startsOn: dayOf("2027-01-13"), baselineGrade: "V5", sessionsPerWeek: 3 }),
+      ),
+      then(plan, new CyclePlanned({ climberId: me, cycle: generateCycle(1, dayOf("2027-01-13"), settings) })),
+    ),
+  )
+
+  it.effect("an agent may start and adjust a climber's plan", () =>
+    story(
+      as(agent("coach")),
+      clock("2027-01-03T12:00:00Z"),
+      when(
+        new StartTrainingPlan({ climberId: me, startsOn: dayOf("2027-01-04"), baselineGrade: "V5", sessionsPerWeek: 3 }),
+      ),
+      then(plan, new CyclePlanned({ climberId: me, cycle: cycle1 })),
+      when(new AdjustNextCycle({ climberId: me, sessionsPerWeek: 4 })),
+      then(plan, new NextCycleAdjusted({ settings: { ...settings, sessionsPerWeek: 4 } })),
     ),
   )
 })

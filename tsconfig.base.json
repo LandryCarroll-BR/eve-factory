@@ -21,6 +21,7 @@
         "name": "@effect/language-service",
         "allowedUnstableApis": [
           "@effect/vitest",
+          "@effect/platform-node",
           "effect/rpc",
           "effect/http",
           "effect/socket",

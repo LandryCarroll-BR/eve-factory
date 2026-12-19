@@ -1,4 +1,5 @@
 import * as Domain from "@alchemy.run/domain"
+import * as Clock from "effect/Clock"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { ClimberId } from "../Climber/Climber.id.ts"
@@ -13,14 +14,17 @@ import { NoActivePlan } from "./NoActivePlan.rejection.ts"
 import {
   Cycle,
   CycleSettings,
+  dayAt,
   DEFAULT_WEEKS,
   generateCycle,
   MAX_CYCLE_WEEKS,
+  MAX_DAYS_BACK,
   MIN_CYCLE_WEEKS,
   type PhaseWeeks,
   totalWeeks,
 } from "./Periodization.ts"
 import { PlanAlreadyActive, StartTrainingPlan } from "./StartTrainingPlan.command.ts"
+import { StartsTooEarly } from "./StartsTooEarly.rejection.ts"
 import { StopTrainingPlan, TrainingPlanStopped } from "./StopTrainingPlan.command.ts"
 
 const Active = Schema.TaggedStruct("Active", {
@@ -36,6 +40,10 @@ const TrainingPlanState = Schema.Union([
 ])
 type TrainingPlanState = typeof TrainingPlanState.Type
 
+/** Whether the weeks add up to 3-4 months. */
+const inRange = (weeks: PhaseWeeks): boolean =>
+  totalWeeks(weeks) >= MIN_CYCLE_WEEKS && totalWeeks(weeks) <= MAX_CYCLE_WEEKS
+
 /** The cycle length rejection, or `null` when the weeks add up to 3-4 months. */
 const lengthProblem = (weeks: PhaseWeeks): CycleLengthOutOfRange | null => {
   const total = totalWeeks(weeks)
@@ -43,6 +51,10 @@ const lengthProblem = (weeks: PhaseWeeks): CycleLengthOutOfRange | null => {
     ? new CycleLengthOutOfRange({ totalWeeks: total, min: MIN_CYCLE_WEEKS, max: MAX_CYCLE_WEEKS })
     : null
 }
+
+/** The number of the latest cycle the plan has run, or 0 before the first. */
+const cycleNumber = (s: TrainingPlanState): number =>
+  s._tag === "Active" ? s.current.number : s._tag === "Stopped" ? s.lastCycle : 0
 
 const mayPlanFor = Effect.fn(function* (climberId: ClimberId) {
   if (!allows(yield* CurrentActor, climberId)) return yield* new NotYours()
@@ -57,9 +69,13 @@ export class TrainingPlan extends Domain.Aggregate("TrainingPlan", {
   state: TrainingPlanState,
   initial: { _tag: "NoPlan" },
   invariants: {
+    /** The current cycle, and the one planned next, each last 3-4 months. */
     CycleLengthInRange: (s) =>
-      s._tag !== "Active" ||
-      (s.current.weeks.length >= MIN_CYCLE_WEEKS && s.current.weeks.length <= MAX_CYCLE_WEEKS),
+      s._tag !== "Active" || (inRange(s.current.settings.weeks) && inRange(s.next.weeks)),
+  },
+  transitions: {
+    /** Cycle numbers never repeat or go back, even when a stopped plan starts again. */
+    CyclesOnlyMoveForward: ({ before, after }) => cycleNumber(after) >= cycleNumber(before),
   },
   commands: [StartTrainingPlan, AdjustNextCycle, StopTrainingPlan, EndCycle],
   keyOf: (command) => command.climberId,
@@ -74,6 +90,8 @@ export class TrainingPlan extends Domain.Aggregate("TrainingPlan", {
       }
       const tooLong = lengthProblem(settings.weeks)
       if (tooLong) return yield* tooLong
+      const earliest = dayAt(yield* Clock.currentTimeMillis) - MAX_DAYS_BACK
+      if (cmd.startsOn < earliest) return yield* new StartsTooEarly({ earliest })
       const number = s._tag === "Stopped" ? s.lastCycle + 1 : 1
       return [
         new CyclePlanned({

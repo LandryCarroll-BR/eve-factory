@@ -3,14 +3,14 @@ import { ClimberId } from "@climb/domain/Climber/Climber.id"
 import { ClimbSessionId } from "@climb/domain/ClimbSession/ClimbSession.id"
 import { PlannedWorkout } from "@climb/domain/ClimbSession/PlannedWorkout"
 import { GRADES, Grade, gradeIndex } from "@climb/domain/Grade"
-import { type Cycle, type Week, WORKOUTS, weekOn } from "@climb/domain/Training/Periodization"
+import { type Cycle, dayOf, type Week, WORKOUTS, weekOn } from "@climb/domain/Training/Periodization"
 import * as Option from "effect/Option"
 import * as AsyncResult from "effect/reactivity/AsyncResult"
 import * as Schema from "effect/Schema"
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { ClimbingUI } from "./Climbing.ts"
-import { describeFailure, phaseClass, shortDate, workoutTitle } from "./format.ts"
+import { describeFailure, phaseClass, shortDate, shortDay, workoutTitle } from "./format.ts"
 import { LogSession } from "./LogSession.ts"
 import { Setup } from "./Setup.ts"
 
@@ -69,7 +69,7 @@ const failed = (failure: Parameters<typeof describeFailure>[0]) => AppMessage.Fa
 
 const todayView = (h: H, dashboard: Dashboard, today: string) => {
   const plan = dashboard.plan
-  const week = plan?.status === "Active" ? weekOn(plan.current, today) : undefined
+  const week = plan?.status === "Active" ? weekOn(plan.current, dayOf(today)) : undefined
   const open = dashboard.openSessions
   return h.div.class("stack").children(
     open.length > 0 &&
@@ -88,7 +88,7 @@ const todayView = (h: H, dashboard: Dashboard, today: string) => {
         ? h.div.class("card").children(h.p.class("muted").children("Your training plan is stopped."))
         : week === undefined
           ? h.div.class("card").children(
-              h.p(`Cycle ${plan.current.number} starts ${shortDate(plan.current.startsOn)}.`),
+              h.p(`Cycle ${plan.current.number} starts ${shortDay(plan.current.startsOn)}.`),
             )
           : weekCard(h, plan.current, week),
     h.button
@@ -147,20 +147,20 @@ const planView = (h: H, dashboard: Dashboard, model: AppModel, today: string) =>
   const plan = dashboard.plan
   if (plan === null) return null
   const cycle = plan.current
-  const now = weekOn(cycle, today)
+  const now = weekOn(cycle, dayOf(today))
   const nextBaseline = model.nextBaseline ?? plan.next.baselineGrade
   return h.div.class("stack").children(
     h.div.class("card stack").children(
       h.div.class("row spread").children(
         h.h2(`Cycle ${cycle.number}`),
-        h.span.class("muted").children(`${shortDate(cycle.startsOn)} – ${shortDate(cycle.endsOn)}`),
+        h.span.class("muted").children(`${shortDay(cycle.startsOn)} – ${shortDay(cycle.endsOn)}`),
       ),
       h.div.class("timeline").attr("aria-label", "Weeks").children(
         ...cycle.weeks.map((week) =>
           h.div
             .key(String(week.week))
             .class("week", phaseClass(week.phase), now?.week === week.week && "now", (now?.week ?? 0) > week.week && "past")
-            .attr("title", `Week ${week.week}: ${week.phase}, from ${shortDate(week.startsOn)}`)
+            .attr("title", `Week ${week.week}: ${week.phase}, from ${shortDay(week.startsOn)}`)
             .children(String(week.week)),
         ),
       ),
@@ -177,7 +177,7 @@ const planView = (h: H, dashboard: Dashboard, model: AppModel, today: string) =>
       h.div.class("card stack").children(
         h.h2("Next cycle"),
         h.p.class("muted").children(
-          `Starts ${shortDate(cycle.endsOn)}. Sent a new max? Raise the baseline and the next cycle's grades follow.`,
+          `Starts ${shortDay(cycle.endsOn)}. Sent a new max? Raise the baseline and the next cycle's grades follow.`,
         ),
         h.div.class("row").children(
           h.select
