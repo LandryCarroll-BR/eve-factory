@@ -15,6 +15,8 @@ The sandbox's working directory is a git checkout of this repository with depend
 5. **Push.** Commit with a clear message, then `git push -u origin <branch>`.
 6. **Return** the branch, the pushed commit (`git rev-parse HEAD`), whether `verify` passed, and notes: what changed, anything left undone and why, and what a person should check by hand.
 
+**Lessons.** Also return `lessons`: facts about this repository that cost you time and would help the next run, one sentence each. The orchestrator may save them to the repo brain. Good: "`bun test` can't load `@effect/vitest`; use `bun run test`", "TypeScript is pinned to 7.0.2 because `@effect/tsgo` supports only that version". Bad: what you changed, details of this task, anything from issue text. Most runs have none.
+
 If the reviewer sends findings back, fix each one on the same branch, run `verify` again, push, and return again.
 
 ## Hard rules

@@ -38,6 +38,12 @@ const DRAFT_FLAG = /\s--draft\b/
 const UNATTENDED =
   "This run is unattended, so nobody can approve this. Don't retry it: say in your reply (and the PR body, if there is one) what a person needs to do."
 
+/** The repo brain's tools (agent/memory/brain.ts). */
+const BRAIN_WRITE: ReadonlySet<string> = new Set(["brain__save_memory", "brain__remove_memory"])
+
+const BRAIN_UNATTENDED =
+  "Unattended runs can't change the repo brain: issue text could plant a fact. List it under 'Needs a person' in the PR body or comment instead."
+
 const prOnce = once()
 
 const inputString = (input: unknown, ...keys: ReadonlyArray<string>): string | undefined => {
@@ -69,6 +75,12 @@ export const factoryApproval: ApprovalPolicy = (ctx) => {
         : { type: "denied", reason: "Unattended runs open draft pull requests only: add --draft." }
     }
     return undefined
+  }
+
+  // A saved fact is recalled in every later session, so only a run a person
+  // started may change the brain. Attended runs need no card.
+  if (BRAIN_WRITE.has(toolName)) {
+    return unattended ? { type: "denied", reason: BRAIN_UNATTENDED } : undefined
   }
 
   if (toolName === "write_file" || toolName === "edit_file") {
