@@ -176,4 +176,6 @@ bun run agent:eval -- --tag fast   # or: bunx eve eval --url http://127.0.0.1:20
 # Deployed (ask before deploying):
 vercel deploy --prod               # not `eve deploy`, which overwrites .env.local
 bunx eve remote connect --url "https://$EVE_OPERATOR_USER:$EVE_OPERATOR_PASSWORD@eve-factory-neon.vercel.app"
+set -a; . ./.env.local; set +a
+bun scripts/factory-run.ts "<request>"   # one task end to end; approves only gh pr create
 ```
