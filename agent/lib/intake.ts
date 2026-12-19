@@ -36,3 +36,43 @@ export const isFactoryCheckSuite = (rawSuite: unknown): boolean => {
     return headRepo === undefined || headRepo === baseRepo
   })
 }
+
+// The CI-fix limit. Red CI on a factory/* PR starts an unattended fix run,
+// and a fix that fails again makes more red CI. Nothing survives between runs
+// except the PR's comments, so the channel posts a marker comment for each
+// attempt it starts and counts those before starting another.
+
+export const MAX_CI_FIX_ATTEMPTS = 2
+export const CI_FIX_MARKER = "<!-- climb-factory:ci-fix -->"
+export const CI_FIX_LIMIT_MARKER = "<!-- climb-factory:ci-fix-limit -->"
+
+/**
+ * How many comments in a page of `GET /issues/{n}/comments` contain `marker`
+ * and were written by the bot (`botLogin`, such as `climb-factory[bot]`). The
+ * repository is public, so a marker pasted by anyone else doesn't count.
+ */
+export const countMarkedComments = (rawComments: unknown, marker: string, botLogin: string): number => {
+  if (!Array.isArray(rawComments)) return 0
+  const bot = botLogin.toLowerCase()
+  return rawComments.filter((comment: unknown) => {
+    const body = asRecord(comment)?.body
+    const login = asRecord(asRecord(comment)?.user)?.login
+    return typeof body === "string" && body.includes(marker) && typeof login === "string" && login.toLowerCase() === bot
+  }).length
+}
+
+export type CiFixDecision =
+  | { readonly kind: "attempt"; readonly attempt: number }
+  | { readonly kind: "limit"; readonly postNotice: boolean }
+
+/** Start attempt N, or stop and post the limit notice once. */
+export const ciFixDecision = (input: { readonly attempts: number; readonly limitPosted: boolean }): CiFixDecision =>
+  input.attempts < MAX_CI_FIX_ATTEMPTS
+    ? { kind: "attempt", attempt: input.attempts + 1 }
+    : { kind: "limit", postNotice: !input.limitPosted }
+
+export const ciFixAttemptComment = (attempt: number, headSha: string | null): string =>
+  `CI failed${headSha === null ? "" : ` at \`${headSha.slice(0, 7)}\``}. Starting CI-fix attempt ${attempt} of ${MAX_CI_FIX_ATTEMPTS}.\n\n${CI_FIX_MARKER}`
+
+export const ciFixLimitComment = (): string =>
+  `CI-fix limit reached: ${MAX_CI_FIX_ATTEMPTS} attempts didn't get CI green, so the factory won't try again on this PR. A person needs to look.\n\n${CI_FIX_LIMIT_MARKER}`

@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest"
 import { checkoutCommand, isFactoryHead, parsePullRequestHead } from "../../agent/lib/checkout.ts"
-import { isFactoryCheckSuite, issueLabels } from "../../agent/lib/intake.ts"
+import {
+  CI_FIX_LIMIT_MARKER,
+  CI_FIX_MARKER,
+  ciFixAttemptComment,
+  ciFixDecision,
+  ciFixLimitComment,
+  countMarkedComments,
+  isFactoryCheckSuite,
+  issueLabels,
+} from "../../agent/lib/intake.ts"
 
 // Fixtures are shaped like eve's normalized `raw`: the webhook's `check_suite`
 // and `issue` objects, not the whole payload.
@@ -83,5 +92,40 @@ describe("PR checkout", () => {
     })
     expect(parsePullRequestHead("not json")).toBeNull()
     expect(parsePullRequestHead('{"headRefName":"a"}')).toBeNull()
+  })
+})
+
+describe("CI-fix limit", () => {
+  const bot = "climb-factory[bot]"
+  const comment = (login: string, body: string) => ({ user: { login }, body })
+
+  it("counts the bot's own marker comments", () => {
+    const comments = [
+      comment(bot, ciFixAttemptComment(1, "abcdef1234")),
+      comment("Climb-Factory[bot]", ciFixAttemptComment(2, "123")),
+      comment(bot, "Opened the PR."),
+      comment(bot, ciFixLimitComment()),
+    ]
+    expect(countMarkedComments(comments, CI_FIX_MARKER, bot)).toBe(2)
+    expect(countMarkedComments(comments, CI_FIX_LIMIT_MARKER, bot)).toBe(1)
+  })
+  it("ignores a marker pasted by anyone else", () => {
+    expect(countMarkedComments([comment("someone", CI_FIX_MARKER)], CI_FIX_MARKER, bot)).toBe(0)
+  })
+  it("is zero for odd payloads", () => {
+    expect(countMarkedComments(null, CI_FIX_MARKER, bot)).toBe(0)
+    expect(countMarkedComments({ body: CI_FIX_MARKER }, CI_FIX_MARKER, bot)).toBe(0)
+    expect(countMarkedComments([{ body: CI_FIX_MARKER }, null, "x"], CI_FIX_MARKER, bot)).toBe(0)
+  })
+  it("allows two attempts, then posts the limit notice once", () => {
+    expect(ciFixDecision({ attempts: 0, limitPosted: false })).toEqual({ kind: "attempt", attempt: 1 })
+    expect(ciFixDecision({ attempts: 1, limitPosted: false })).toEqual({ kind: "attempt", attempt: 2 })
+    expect(ciFixDecision({ attempts: 2, limitPosted: false })).toEqual({ kind: "limit", postNotice: true })
+    expect(ciFixDecision({ attempts: 2, limitPosted: true })).toEqual({ kind: "limit", postNotice: false })
+    expect(ciFixDecision({ attempts: 5, limitPosted: true })).toEqual({ kind: "limit", postNotice: false })
+  })
+  it("doesn't let the limit notice count as an attempt", () => {
+    expect(ciFixLimitComment()).not.toContain(CI_FIX_MARKER)
+    expect(ciFixAttemptComment(1, "abc")).not.toContain(CI_FIX_LIMIT_MARKER)
   })
 })
