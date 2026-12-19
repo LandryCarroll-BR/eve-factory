@@ -10,6 +10,10 @@ Not wired yet. This records what's decided and the facts behind it.
   - We rejected the Gateway with BYOK: it needs a prepaid Gateway credit balance, and failed BYOK calls fall back to Vercel's keys, billed to those credits.
   - Source: `node_modules/eve/docs/reference/_parts/typescript-api/provider-models.md`.
 - **Infra is on Cloudflare, deployed by Alchemy,** using the `default` Alchemy profile (Cloudflare OAuth). State is still local (`.alchemy/`).
+- **Deployed (2026-12-18):** stage `prod`, with `bun run deploy`, which runs `alchemy deploy --stage prod --env-file .env.local`.
+  - App: https://eve-factory-climbingapp-prod-dr355xe65jjtduy2.carroll-landry.workers.dev. It serves the UI and forwards `/api` to the Climbing Worker.
+  - Api: https://eve-factory-climbingworker-prod-vl6bozqd2fnxwemf.carroll-landry.workers.dev.
+  - Its state is only in `.alchemy/state/eve-factory/prod/` on this machine. Move it to `Cloudflare.state()` before anything else deploys.
 
 ## Decided: the first app, Climb Log (2026-12-18)
 
