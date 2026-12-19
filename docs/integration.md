@@ -28,7 +28,7 @@ Not wired yet. This records what's decided and the facts behind it.
 
 ## Decided: the factory's first slice (2026-12-18)
 
-- **Intake:** GitHub issues and PRs through `githubChannel`. Comments that mention `@climb-factory`, issues labelled `factory`, and failed CI on PRs all start a session. The channel is written (`agent/channels/github.ts`) but not live until a GitHub App exists and the agent is deployed.
+- **Intake:** GitHub issues and PRs through `githubChannel`. Comments that mention `@climb-factory`, issues labelled `factory`, and failed CI on PRs all start a session. Red CI starts a run only on the factory's own `factory/*` branches. The channel (`agent/channels/github.ts`) uses a self-managed GitHub App for webhooks and comments. Code is still pushed, and PRs opened, with `GH_TOKEN` in the sandbox. Setup is in `docs/factory.md`.
 - **Sandbox:** `DefaultSandbox` (`agent/sandbox.ts`). It is Docker locally, using the eve-git image. On Vercel it is a Vercel Sandbox from eve's base image, and `installCodeTooling` adds `gh`, because the eve-git image isn't in Vercel's registry. Both install Bun and check the repo out at `/workspace`.
 - **Deployed (2026-12-19):** Vercel project `landcar/eve-factory`, https://eve-factory-neon.vercel.app.
   - `vercel.json` sets `bun install` and `bunx eve build`. Without it, the "Other" preset deploys an empty site.

@@ -25,7 +25,8 @@ agent/  ── instructions.md: understand → skill → branch → change → v
    ├─ lib/trust.ts         who a turn runs as: attended, unattended, trusted
    ├─ instrumentation/     OTel, content recorded for every session
    ├─ tools/verify.ts      typecheck → test → alchemy plan; failures trimmed
-   ├─ channels/github.ts   written, not live (needs a GitHub App + deploy)
+   ├─ channels/github.ts   GitHub intake (self-managed App); own PR checkout
+   ├─ lib/checkout.ts      puts a PR's head in the sandbox without touching egress
    └─ sandbox.ts           Docker, eve-git image + Bun, repo checked out at /workspace
 ```
 
@@ -64,6 +65,35 @@ These rules catch mistakes. The real guarantees have to live on GitHub:
 - **Branch protection on `main`:** require a PR and the CI check.
 - **A fine-grained `GH_TOKEN`:** this repository only, with read/write access to Contents and Pull requests.
 
+### GitHub intake
+
+`agent/channels/github.ts` starts a turn from GitHub in three ways:
+
+- **A mention:** a comment containing `@climb-factory`, from an owner, member or collaborator. The turn is attended and runs as that person.
+- **An issue:** an issue opened or labelled `factory`. The turn is unattended.
+- **Red CI:** a GitHub Actions check suite that fails on a `factory/*` branch of this repository. The turn is unattended and loads `ci-triage`. Red CI on anyone else's branch, or on a fork, starts nothing, so the factory never pushes to a branch it doesn't own.
+
+**Why the channel does its own checkout.** eve's built-in `turn.started` handler checks the repo out and also replaces the sandbox's network policy with `{ "*": [], "github.com": <App token>, "codeload.github.com": <App token> }` (`eve/dist/src/channels/github/checkout.js`). That opens every host and drops `GH_TOKEN` on `api.github.com`, so `gh pr create` would fail. Our handler does two things:
+
+- It keeps the 👀 reaction.
+- On a PR turn, it moves the sandbox's checkout to the PR's head with `agent/lib/checkout.ts`. It never touches the network policy.
+  - A `factory/*` head is checked out as a branch, so a fix pushes straight to the PR.
+  - Any other head is checked out detached, read-only by intent.
+  - Nothing changes while the working tree is dirty, so a later turn in the same session keeps its work.
+
+**Who writes what.** The App receives webhooks and posts comments and reactions. Branches and PRs are pushed and opened with `GH_TOKEN`, which is limited to this repository. The App therefore needs no write access to code.
+
+**The GitHub App** is self-managed (not Vercel Connect), installed only on this repository:
+
+| Setting | Value |
+| --- | --- |
+| Webhook URL | `https://eve-factory-neon.vercel.app/eve/v1/github`, with a generated secret |
+| Repository permissions | Issues: read/write; Pull requests: read/write; Contents: read; Checks: read; Metadata: read |
+| Events | Issue comment, Pull request review comment, Issues, Check suite |
+| Vercel env vars (production) | `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` (PEM), `GITHUB_WEBHOOK_SECRET`, `GITHUB_APP_SLUG` |
+
+The `factory` label must exist in the repository. `ci-triage` reads Actions logs, so `GH_TOKEN` also needs **Actions: read**.
+
 ### Verify
 
 `agent/tools/verify.ts` runs three steps in order and stops at the first failure:
@@ -98,7 +128,7 @@ The evals live in `evals/` and run with `bun run agent:eval`. They need `eve dev
 | Tools (`defineTool`, `toModelOutput`) | `tools/` | `verify` | **1, done** |
 | Agent-wide approval and HITL | `human-in-the-loop.md` | `agent/lib/approval.ts`. GitHub shows approvals as comments | **1, done** |
 | Evals | `evals/` | Safety and routing evals, with tool stubs | **1, done** |
-| GitHub channel | `channels/github/` | `@climb-factory` mentions, issues labelled `factory`, failed CI on PRs (`onCheckSuite`) | **2**, written |
+| GitHub channel | `channels/github/` | `@climb-factory` mentions, issues labelled `factory`, failed CI on `factory/*` PRs (`onCheckSuite`) | **2, done** (self-managed App) |
 | Subagents and workflow tools | `subagents/`, `tools/workflows.mdx` | Station pipeline (below) | 3 |
 | Memory (`defineMemory`, `fileMemory`) | `memory/` | A repo "brain" of facts learned from failures. Written by the orchestrator, read by stations | 3 |
 | Schedules (static and dynamic) | `schedules.mdx`, `dynamic-schedules.mdx` | Weekly check of `@effect/tsgo` and TypeScript compatibility and dependency updates; stale PR sweep | 4 |
@@ -166,12 +196,7 @@ The reviewer can send work back to the implementer at most twice. Then the orche
 ## Roadmap
 
 1. **Single agent.** Done: sandbox (Docker locally, Vercel Sandbox when deployed), code and git extensions, skills, `verify`, approvals, CI, evals. Deployed to https://eve-factory-neon.vercel.app on 2026-12-19. There, `verify` passes in the cloud sandbox in about 16 seconds.
-2. **GitHub intake.**
-   - Push this work to `main` so the factory's checkout has the monorepo.
-   - Protect `main`.
-   - Create the GitHub App: `eve add channel/github`, or a self-managed App.
-   - `eve link`, switch `agent/sandbox.ts` to `VercelSandbox`, then `eve deploy`. **Ask first.**
-   - Then try it: label an issue `factory`, mention `@climb-factory` on a PR, break CI on a factory PR.
+2. **GitHub intake.** The code is done: mentions, `factory` issues, red CI on `factory/*` PRs, and the channel's own checkout. `main` is protected by the "Main Protection" ruleset, which requires a PR and the `check` status. Still to do: create the GitHub App (see [GitHub intake](#github-intake)), set its Vercel env vars, redeploy, then try each trigger.
 3. **Station pipeline.** Analyst, implementer and reviewer (on a different vendor), with `run_<id>` workflow tools, typed outputs, a review loop of at most 2 rounds, the CI-fix loop and the repo brain. A pipeline eval runs against a scratch branch.
 4. **Reach the app.**
    - MCP to the deployed `ClimberApi` for end-to-end checks.
