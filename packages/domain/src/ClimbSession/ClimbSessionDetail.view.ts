@@ -14,13 +14,14 @@ import { Problem, summarize } from "./Problem.ts"
 export class ClimbSessionDetail extends Domain.View(
   "ClimbSessionDetail",
   {
+    version: 1,
     from: [ClimbSession],
     key: ClimbSession,
     middleware: [SignedIn],
     rejects: [NotYours],
     state: Schema.Struct({
       climberId: Schema.NullOr(ClimberId),
-      status: Schema.Literals(["NotStarted", "Active", "Finished"]),
+      status: Schema.Literals(["NotStarted", "Active", "Finished", "Deleted"]),
       plannedWorkout: Schema.NullOr(PlannedWorkout),
       /** Epoch milliseconds. */
       startedAt: Schema.NullOr(Schema.Finite),
@@ -46,6 +47,16 @@ export class ClimbSessionDetail extends Domain.View(
         status: "Active" as const,
         plannedWorkout: e.plannedWorkout,
         startedAt: DateTime.toEpochMillis(at),
+      }),
+      ClimbSessionDeleted: (v) => ({
+        climberId: v.climberId,
+        status: "Deleted" as const,
+        plannedWorkout: null,
+        startedAt: null,
+        finishedAt: null,
+        problems: [],
+        rpe: null,
+        notes: null,
       }),
       ProblemLogged: (v, e) => ({
         ...v,

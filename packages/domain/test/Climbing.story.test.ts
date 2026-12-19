@@ -2,11 +2,12 @@ import { Story } from "@alchemy.run/domain/Story"
 import { describe, it } from "@effect/vitest"
 import { type Actor, agent, climber } from "../src/Actor.ts"
 import { ClimberId } from "../src/Climber/Climber.id.ts"
-import { ClimberDashboard } from "../src/Climber/ClimberDashboard.view.ts"
+import { ClimberDashboard, RECENT_SESSIONS } from "../src/Climber/ClimberDashboard.view.ts"
 import { Climbing, ClimbingHandlers } from "../src/Climbing.model.ts"
 import { AlreadyFinished } from "../src/ClimbSession/AlreadyFinished.rejection.ts"
 import { ClimbSession } from "../src/ClimbSession/ClimbSession.aggregate.ts"
 import { ClimbSessionDetail } from "../src/ClimbSession/ClimbSessionDetail.view.ts"
+import { ClimbSessionDeleted, DeleteClimbSession } from "../src/ClimbSession/DeleteClimbSession.command.ts"
 import { ClimbSessionFinished, FinishClimbSession } from "../src/ClimbSession/FinishClimbSession.command.ts"
 import { InvalidAttempts, LogProblem, ProblemLogged } from "../src/ClimbSession/LogProblem.command.ts"
 import { NotStarted } from "../src/ClimbSession/NotStarted.rejection.ts"
@@ -49,6 +50,73 @@ const project = problem("p-3", { grade: "V6", attempts: 6, outcome: "Project" })
 const started = new ClimbSessionStarted({ climberId: me, plannedWorkout: null })
 
 describe("ClimbSession", () => {
+  it.effect("only the owner or an agent can delete an existing session, and it cannot reopen", () =>
+    story(
+      as(climber("me")),
+      when(new DeleteClimbSession({ sessionId: s1.id })),
+      rejected(new NotStarted()),
+      given(s1, started, new ProblemLogged({ problem: flash })),
+      as(climber("other")),
+      when(new DeleteClimbSession({ sessionId: s1.id })),
+      rejected(new NotYours()),
+      as(agent("coach")),
+      when(new DeleteClimbSession({ sessionId: s1.id })),
+      then(s1, new ClimbSessionDeleted({ climberId: me })),
+      view(ClimberDashboard, me, { openSessions: [] }),
+      view(ClimbSessionDetail, s1, { status: "Deleted", problems: [] }),
+      when(new DeleteClimbSession({ sessionId: s1.id })),
+      rejected(new NotStarted()),
+      when(new LogProblem({ sessionId: s1.id, problem: flash })),
+      rejected(new NotStarted()),
+      when(new StartClimbSession({ sessionId: s1.id, climberId: me, plannedWorkout: null })),
+      rejected(new AlreadyStarted()),
+    ),
+  )
+
+  it.effect("deletion accounts for sessions outside the recent list", () => {
+    const sessions = Array.from({ length: RECENT_SESSIONS + 2 }, (_, i) => ClimbSession.ref(`old-${i}`))
+    return story(
+      as(climber("me")),
+      ...sessions.map((session) => given(session, started, new ClimbSessionFinished({
+        climberId: me, plannedWorkout: null, rpe: 5, notes: null,
+        summary: { problems: 1, attempts: 1, sends: 1, flashes: 1, hardestSend: "V4" },
+      }))),
+      when(new DeleteClimbSession({ sessionId: sessions[0]!.id })),
+      then(sessions[0]!, new ClimbSessionDeleted({ climberId: me })),
+      view(ClimberDashboard, me, (d) => d.weeks[0]?.sessions === RECENT_SESSIONS + 1),
+      when(new DeleteClimbSession({ sessionId: sessions[2]!.id })),
+      then(sessions[2]!, new ClimbSessionDeleted({ climberId: me })),
+      view(ClimberDashboard, me, (d) => d.weeks[0]?.sessions === RECENT_SESSIONS &&
+        d.recent.length === RECENT_SESSIONS && d.recent.at(-1)?.sessionId === sessions[1]!.id),
+    )
+  })
+
+  it.effect("deleting finished sessions restores the next hardest send and drops empty weeks", () => {
+    const s2 = ClimbSession.ref("s-2")
+    return story(
+      as(climber("me")),
+      given(s1, started, new ProblemLogged({ problem: send })),
+      given(s2, started, new ProblemLogged({ problem: flash })),
+      given(s1, new ClimbSessionFinished({
+        climberId: me, plannedWorkout: null, rpe: 6, notes: "hard",
+        summary: { problems: 1, attempts: 4, sends: 1, flashes: 0, hardestSend: "V5" },
+      })),
+      given(s2, new ClimbSessionFinished({
+        climberId: me, plannedWorkout: null, rpe: 5, notes: null,
+        summary: { problems: 1, attempts: 1, sends: 1, flashes: 1, hardestSend: "V4" },
+      })),
+      when(new DeleteClimbSession({ sessionId: s1.id })),
+      then(s1, new ClimbSessionDeleted({ climberId: me })),
+      view(ClimbSessionDetail, s1, { status: "Deleted", problems: [], notes: null, rpe: null }),
+      view(ClimberDashboard, me, (d) => d.recent.length === 1 && d.recent[0]?.sessionId === s2.id &&
+        d.weeks.length === 1 && d.weeks[0]?.hardestSend === "V4" && d.weeks[0].sessions === 1 &&
+        d.weeks[0].problems === 1 && d.weeks[0].sends === 1 && d.weeks[0].flashes === 1),
+      when(new DeleteClimbSession({ sessionId: s2.id })),
+      then(s2, new ClimbSessionDeleted({ climberId: me })),
+      view(ClimberDashboard, me, { recent: [], weeks: [] }),
+    )
+  })
+
   it.effect("logs a flash, a send and a project, then finishes with their totals", () =>
     story(
       as(climber("me")),

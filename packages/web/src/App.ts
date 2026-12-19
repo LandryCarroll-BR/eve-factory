@@ -25,6 +25,9 @@ export const AppMessage = UiSchema.TaggedEnum({
   SucceededStartSession: { sessionId: ClimbSessionId },
   ClickedResume: { sessionId: ClimbSessionId },
   FinishedSession: {},
+  SelectedDelete: { sessionId: Schema.NullOr(ClimbSessionId) },
+  ConfirmedDelete: { sessionId: ClimbSessionId },
+  SucceededDelete: { sessionId: ClimbSessionId },
   SelectedNextBaseline: { grade: Grade },
   ClickedSaveNextBaseline: {},
   ClickedStopPlan: {},
@@ -46,6 +49,7 @@ export const AppModel = Schema.Struct({
   tab: Tab,
   /** The session open on the Log tab. */
   session: Schema.NullOr(ClimbSessionId),
+  confirming: Schema.NullOr(ClimbSessionId),
   /** How many sessions this page has started, for the next session id. */
   started: Schema.Int,
   nextBaseline: Schema.NullOr(Grade),
@@ -67,7 +71,18 @@ const failed = (failure: Parameters<typeof describeFailure>[0]) => AppMessage.Fa
 
 // VIEWS
 
-const todayView = (h: H, dashboard: Dashboard, today: string) => {
+const deleteSession = (h: H, model: AppModel, sessionId: ClimbSessionId) =>
+  model.confirming === sessionId
+    ? h.div.class("stack").children(
+        h.p("Delete this session and all its problems? This can't be undone."),
+        h.div.class("row").children(
+          h.button.on("click", AppMessage.SelectedDelete({ sessionId: null })).children("Cancel"),
+          h.button.on("click", AppMessage.ConfirmedDelete({ sessionId })).children("Confirm delete"),
+        ),
+      )
+    : h.button.on("click", AppMessage.SelectedDelete({ sessionId })).children("Delete session")
+
+const todayView = (h: H, dashboard: Dashboard, today: string, model: AppModel) => {
   const plan = dashboard.plan
   const week = plan?.status === "Active" ? weekOn(plan.current, dayOf(today)) : undefined
   const open = dashboard.openSessions
@@ -77,8 +92,9 @@ const todayView = (h: H, dashboard: Dashboard, today: string) => {
         h.h2("Session in progress"),
         ...open.map((s) =>
           h.div.key(s.sessionId).class("row spread").children(
-            h.span(`Started ${new Date(s.startedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`),
+            h.span(`Started ${new Date(s.startedAt).toLocaleString()}`),
             h.button.class("primary").on("click", AppMessage.ClickedResume({ sessionId: s.sessionId })).children("Resume"),
+            deleteSession(h, model, s.sessionId),
           ),
         ),
       ),
@@ -195,7 +211,7 @@ const planView = (h: H, dashboard: Dashboard, model: AppModel, today: string) =>
   )
 }
 
-const progressView = (h: H, dashboard: Dashboard) => {
+const progressView = (h: H, dashboard: Dashboard, model: AppModel) => {
   const weeks = dashboard.weeks.slice(-12)
   if (weeks.length === 0) {
     return h.div.class("card").children(h.p.class("muted").children("Finish a session to see your progress."))
@@ -242,11 +258,12 @@ const progressView = (h: H, dashboard: Dashboard) => {
       h.h2("Recent sessions"),
       h.ul.class("list").children(
         ...dashboard.recent.map((s) =>
-          h.li.key(s.sessionId).children(
-            h.span(new Date(s.finishedAt).toLocaleDateString()),
+          h.li.key(s.sessionId).class("row").children(
+            h.span(new Date(s.finishedAt).toLocaleString()),
             h.span.class("muted").children(
               `${s.summary.sends}/${s.summary.problems} sent · ${s.summary.hardestSend ?? "—"} · RPE ${s.rpe}`,
             ),
+            deleteSession(h, model, s.sessionId),
           ),
         ),
       ),
@@ -266,9 +283,24 @@ export const App = Html.component({
     dashboard: { query: ClimbingUI.ClimberDashboard, args: ({ props }) => ({ key: props.climberId }) },
   },
 }).make({
-  init: () => ({ tab: "Today", session: null, started: 0, nextBaseline: null, notice: null, error: null }),
+  init: () => ({ tab: "Today", session: null, confirming: null, started: 0, nextBaseline: null, notice: null, error: null }),
   update: {
-    ClickedTab: ($, { tab }) => $.evolve({ tab, notice: null, error: null }),
+    ClickedTab: ($, { tab }) => $.evolve({ tab, confirming: null, notice: null, error: null }),
+    SelectedDelete: ($, { sessionId }) => $.evolve({ confirming: sessionId, notice: null, error: null }),
+    ConfirmedDelete: ($, { sessionId }) =>
+      $.evolve({ confirming: null }).run(
+        ClimbingUI.DeleteClimbSession.make({ input: { sessionId } }).pipe(
+          Command.match({
+            onSuccess: () => AppMessage.SucceededDelete({ sessionId }),
+            onFailure: failed,
+          }),
+        ),
+      ),
+    SucceededDelete: ($, { sessionId }) => $.evolve({
+      session: $.model.session === sessionId ? null : $.model.session,
+      tab: $.model.session === sessionId && $.model.tab === "Log" ? "Today" : $.model.tab,
+      notice: "Session deleted.",
+    }),
     ClickedStartSession: ($, { plannedWorkout }) => {
       const sessionId = ClimbSessionId.make(`${$.props.seed}:${$.model.started}`)
       return $.evolve({ started: $.model.started + 1, error: null }).run(
@@ -282,9 +314,9 @@ export const App = Html.component({
         ),
       )
     },
-    SucceededStartSession: ($, { sessionId }) => $.evolve({ session: sessionId, tab: "Log" }),
-    ClickedResume: ($, { sessionId }) => $.evolve({ session: sessionId, tab: "Log" }),
-    FinishedSession: ($) => $.evolve({ session: null, tab: "Progress", notice: "Session saved." }),
+    SucceededStartSession: ($, { sessionId }) => $.evolve({ session: sessionId, tab: "Log", confirming: null }),
+    ClickedResume: ($, { sessionId }) => $.evolve({ session: sessionId, tab: "Log", confirming: null }),
+    FinishedSession: ($) => $.evolve({ session: null, tab: "Progress", confirming: null, notice: "Session saved." }),
     SelectedNextBaseline: ($, { grade }) => $.evolve({ nextBaseline: grade }),
     ClickedSaveNextBaseline: ($) =>
       $.model.nextBaseline === null
@@ -320,6 +352,10 @@ export const App = Html.component({
         const dashboard = Option.getOrNull(value.state)
         if (dashboard === null || dashboard.plan === null) {
           if (model.tab === "Log" && model.session !== null) return logView(h, model, h.props.seed)
+          if (dashboard && model.tab === "Progress") return progressView(h, dashboard, model)
+          if (dashboard && model.tab === "Today" && dashboard.openSessions.length > 0) {
+            return todayView(h, dashboard, h.props.today, model)
+          }
           return h.div.class("stack").children(
             Setup(h, { props: { climberId: h.props.climberId, today: h.props.today } }),
             h.button
@@ -330,13 +366,13 @@ export const App = Html.component({
         }
         switch (model.tab) {
           case "Today":
-            return todayView(h, dashboard, h.props.today)
+            return todayView(h, dashboard, h.props.today, model)
           case "Log":
             return logView(h, model, h.props.seed)
           case "Plan":
             return planView(h, dashboard, model, h.props.today)
           case "Progress":
-            return progressView(h, dashboard)
+            return progressView(h, dashboard, model)
         }
       },
     })
@@ -349,6 +385,7 @@ export const App = Html.component({
         model.notice !== null && h.p.attr("role", "status").children(model.notice),
         model.error !== null && h.p.attr("role", "alert").children(model.error),
         content,
+        model.tab === "Log" && model.session !== null && deleteSession(h, model, model.session),
       ),
       h.nav.class("tabs").attr("aria-label", "Sections").children(
         ...tabs.map((tab) =>
