@@ -4,6 +4,8 @@ import { ClimberId } from "@climb/domain/Climber/Climber.id"
 import { ClimberApi } from "@climb/domain/ClimberApi.api"
 import { Climbing, ClimbingHandlers } from "@climb/domain/Climbing.model"
 import { ClimbSessionId } from "@climb/domain/ClimbSession/ClimbSession.id"
+import { ProblemId } from "@climb/domain/ClimbSession/Problem"
+import { dayAt } from "@climb/domain/Training/Periodization"
 import { CurrentActor } from "@climb/domain/CurrentActor.context"
 import { SignedIn } from "@climb/domain/SignedIn.middleware"
 import { it } from "@effect/vitest"
@@ -12,6 +14,7 @@ import * as Layer from "effect/Layer"
 import { Component } from "effect/ui"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { TestHost } from "effect/ui/testing"
+import { App } from "../src/App.ts"
 import { ClimbingUI } from "../src/Climbing.ts"
 import { LogSession } from "../src/LogSession.ts"
 
@@ -26,6 +29,31 @@ const Client = ClimberApi.layerClientInProcess.pipe(
 )
 
 const sessionId = ClimbSessionId.make("s-1")
+
+for (const grade of [null, "V10"] as const) {
+  it.live(`shows ${grade ?? "—"} as the hardest send in Progress`, () =>
+    Effect.gen(function* () {
+      const client = yield* ClimberApi.Client
+      const climberId = ClimberId.make("me")
+      const now = new Date()
+      yield* client.StartTrainingPlan({ climberId, startsOn: dayAt(now.getTime()), baselineGrade: "V4", sessionsPerWeek: 3 })
+      yield* client.StartClimbSession({ sessionId, climberId, plannedWorkout: null })
+      if (grade !== null) {
+        yield* client.LogProblem({
+          sessionId,
+          problem: { problemId: ProblemId.make("p-1"), grade, attempts: 2, outcome: "Send", styles: [] },
+        })
+      }
+      yield* client.FinishClimbSession({ sessionId, rpe: 6, notes: null })
+      const play = yield* HtmlPlay.make(
+        App.pipe(Component.provide(ClimbingUI.layer.pipe(Layer.provide(Layer.succeed(ClimberApi.Client, client))))),
+        { climberId, seed: "test", today: now.toISOString().slice(0, 10) },
+      )
+      yield* play.click(HtmlLocator.role("button", { name: "Progress" }))
+      yield* play.expect(HtmlLocator.role("main")).toHaveText(grade === null ? /—\s*hardest/ : /V10\s*hardest/)
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(Client, TestHost.layer()))),
+  )
+}
 
 it.live("logs a problem, and the session list shows it", () =>
   Effect.gen(function* () {
