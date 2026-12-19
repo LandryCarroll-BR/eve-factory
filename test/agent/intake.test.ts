@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest"
 import { checkoutCommand, isFactoryHead, parsePullRequestHead } from "../../agent/lib/checkout.ts"
 import { isFactoryCheckSuite, issueLabels } from "../../agent/lib/intake.ts"
 
+// Fixtures are shaped like eve's normalized `raw`: the webhook's `check_suite`
+// and `issue` objects, not the whole payload.
 const suite = (headBranch: string | null, pullRequests: Array<unknown> = []) => ({
-  action: "completed",
-  check_suite: { head_branch: headBranch, conclusion: "failure", pull_requests: pullRequests },
+  head_branch: headBranch,
+  conclusion: "failure",
+  pull_requests: pullRequests,
 })
 const pr = (headRepo: number, baseRepo: number) => ({ head: { repo: { id: headRepo } }, base: { repo: { id: baseRepo } } })
 
@@ -21,17 +24,21 @@ describe("isFactoryCheckSuite", () => {
   it("ignores payloads without a branch", () => {
     expect(isFactoryCheckSuite(suite(null))).toBe(false)
     expect(isFactoryCheckSuite({})).toBe(false)
+    // The whole webhook payload is not what eve passes as raw.
+    expect(isFactoryCheckSuite({ check_suite: suite("factory/a") })).toBe(false)
     expect(isFactoryCheckSuite(null)).toBe(false)
   })
 })
 
 describe("issueLabels", () => {
   it("reads label names", () => {
-    expect(issueLabels({ issue: { labels: [{ name: "factory" }, { name: "bug" }, { id: 3 }] } })).toEqual(["factory", "bug"])
+    expect(issueLabels({ number: 12, labels: [{ name: "factory" }, { name: "bug" }, { id: 3 }] })).toEqual(["factory", "bug"])
   })
   it("is empty for odd payloads", () => {
     expect(issueLabels({})).toEqual([])
-    expect(issueLabels({ issue: { labels: "factory" } })).toEqual([])
+    expect(issueLabels({ labels: "factory" })).toEqual([])
+    // The whole webhook payload is not what eve passes as raw.
+    expect(issueLabels({ issue: { labels: [{ name: "factory" }] } })).toEqual([])
   })
 })
 
