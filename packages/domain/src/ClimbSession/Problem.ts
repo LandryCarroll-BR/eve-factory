@@ -5,10 +5,13 @@ import { type Grade, Grade as GradeSchema, hardest } from "../Grade.ts"
 export const Outcome = Schema.Literals(["Flash", "Send", "Project"])
 export type Outcome = typeof Outcome.Type
 
+export const WallAngle = Schema.Literals(["Slab", "Vertical", "Overhang", "Roof"])
+export type WallAngle = typeof WallAngle.Type
+
 /** What a problem asks of the climber: holds, angle and movement. */
 export const Style = Schema.Literals([
   "Crimp", "Sloper", "Pinch", "Pocket",
-  "Slab", "Vertical", "Overhang", "Roof",
+  ...WallAngle.literals,
   "Dyno", "Compression", "Coordination", "Mantle",
 ])
 export type Style = typeof Style.Type
@@ -24,6 +27,7 @@ export const Problem = Schema.Struct({
   attempts: Schema.Int,
   outcome: Outcome,
   styles: Schema.Array(Style),
+  wallAngle: Schema.optionalKey(WallAngle),
 })
 export type Problem = typeof Problem.Type
 

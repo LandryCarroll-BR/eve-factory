@@ -76,6 +76,30 @@ describe("ClimbSession", () => {
     ),
   )
 
+  for (const wallAngle of ["Slab", "Vertical", "Overhang", "Roof"] as const) {
+    it.effect(`logs a ${wallAngle} wall angle alongside style tags`, () => {
+      const angled: Problem = { ...flash, wallAngle }
+      return story(
+        as(climber("me")),
+        given(s1, started),
+        when(new LogProblem({ sessionId: s1.id, problem: angled })),
+        then(s1, new ProblemLogged({ problem: angled })),
+        view(ClimbSessionDetail, s1, { problems: [angled] }),
+      )
+    })
+  }
+
+  it.effect("logs a problem without inferring a wall angle from style tags", () => {
+    const tagged: Problem = { ...send, styles: ["Slab"] }
+    return story(
+      as(climber("me")),
+      given(s1, started),
+      when(new LogProblem({ sessionId: s1.id, problem: tagged })),
+      then(s1, new ProblemLogged({ problem: tagged })),
+      view(ClimbSessionDetail, s1, { problems: [tagged] }),
+    )
+  })
+
   it.effect("logging a problem again corrects it, and removing one takes it out", () =>
     story(
       as(climber("me")),

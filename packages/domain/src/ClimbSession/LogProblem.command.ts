@@ -23,6 +23,6 @@ export class LogProblem extends Domain.Command(
   },
   {
     description:
-      "Log one boulder problem in an active session: V-grade, attempts, outcome (Flash, Send or Project) and style tags. Logging the same problem id again corrects it.",
+      "Log one boulder problem in an active session: V-grade, attempts, outcome (Flash, Send or Project), style tags and optional wall angle. Logging the same problem id again corrects it.",
   },
 ) {}
