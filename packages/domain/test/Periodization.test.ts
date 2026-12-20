@@ -7,8 +7,11 @@ import {
   generateCycle,
   IsoDate,
   isoOf,
+  pastWeeksChanged,
   phasesOf,
+  revisedWeeks,
   totalWeeks,
+  weekIndexOn,
   weekOn,
 } from "../src/Training/Periodization.ts"
 
@@ -78,5 +81,40 @@ describe("Periodization", () => {
     expect(stored.endsOn).toBe("2027-04-12")
     expect(stored.weeks[13]!.startsOn).toBe("2027-04-05")
     expect(Schema.decodeUnknownSync(Cycle)(JSON.parse(JSON.stringify(stored)))).toEqual(cycle)
+  })
+
+  it("counts the weeks of a cycle already done", () => {
+    const start = dayOf("2027-01-04")
+    expect(weekIndexOn(start, dayOf("2027-01-03"))).toBe(-1)
+    expect(weekIndexOn(start, dayOf("2027-01-04"))).toBe(0)
+    expect(weekIndexOn(start, dayOf("2027-01-10"))).toBe(0)
+    expect(weekIndexOn(start, dayOf("2027-01-20"))).toBe(2)
+  })
+
+  it("lets a revision change any week from the current one on, never a week already done", () => {
+    // In week 7 (index 6), the second strength week: weeks 1-6 are done.
+    expect(pastWeeksChanged(DEFAULT_WEEKS, { ...DEFAULT_WEEKS, power: 3 }, 6)).toBeNull()
+    expect(pastWeeksChanged(DEFAULT_WEEKS, { ...DEFAULT_WEEKS, strength: 3 }, 6)).toBeNull()
+    // Strength down to one week: week 6 stays strength, the current week turns to power.
+    expect(pastWeeksChanged(DEFAULT_WEEKS, { capacity: 5, strength: 1, power: 7, deload: 1 }, 6)).toBeNull()
+    expect(pastWeeksChanged(DEFAULT_WEEKS, { ...DEFAULT_WEEKS, capacity: 4 }, 6)).toBe(7)
+    expect(pastWeeksChanged(DEFAULT_WEEKS, { ...DEFAULT_WEEKS, capacity: 6 }, 6)).toBe(7)
+    // Before the cycle starts, everything may change.
+    expect(pastWeeksChanged(DEFAULT_WEEKS, { capacity: 1, strength: 8, power: 8, deload: 0 }, -2)).toBeNull()
+  })
+
+  it("keeps the workouts of the weeks already done when the settings change", () => {
+    const start = dayOf("2027-01-04")
+    const before = generateCycle(1, start, settings)
+    const harder = { ...settings, baselineGrade: "V6" } as const
+    const weeks = revisedWeeks(before, start, harder, 2)
+    expect(weeks).toHaveLength(14)
+    expect(weeks[0]!.workouts).toEqual(before.weeks[0]!.workouts)
+    expect(weeks[1]!.workouts).toEqual(before.weeks[1]!.workouts)
+    expect(weeks[2]!.workouts).toEqual(generateCycle(1, start, harder).weeks[2]!.workouts)
+    // Pushed back two weeks: the kept weeks take the new dates.
+    const later = revisedWeeks(before, start + 14, settings, 1)
+    expect(isoOf(later[0]!.startsOn)).toBe("2027-01-18")
+    expect(later[0]!.workouts).toEqual(before.weeks[0]!.workouts)
   })
 })

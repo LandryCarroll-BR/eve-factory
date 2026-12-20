@@ -18,10 +18,13 @@ import { CurrentActor } from "../src/CurrentActor.context.ts"
 import { NotYours } from "../src/NotYours.rejection.ts"
 import { AdjustNextCycle, NextCycleAdjusted } from "../src/Training/AdjustNextCycle.command.ts"
 import { CycleLengthOutOfRange } from "../src/Training/CycleLengthOutOfRange.rejection.ts"
+import { ChangesPastWeeks } from "../src/Training/ChangesPastWeeks.rejection.ts"
 import { CyclePlanned } from "../src/Training/CyclePlanned.event.ts"
 import { CycleEnded } from "../src/Training/EndCycle.command.ts"
+import { EndsInThePast } from "../src/Training/EndsInThePast.rejection.ts"
 import { NoActivePlan } from "../src/Training/NoActivePlan.rejection.ts"
-import { DEFAULT_WEEKS, dayOf, generateCycle, isoOf } from "../src/Training/Periodization.ts"
+import { type Cycle, type CycleSettings, DEFAULT_WEEKS, dayOf, generateCycle, isoOf, LATEST_START } from "../src/Training/Periodization.ts"
+import { CycleRevised, ReviseCurrentCycle } from "../src/Training/ReviseCurrentCycle.command.ts"
 import { PlanAlreadyActive, StartTrainingPlan } from "../src/Training/StartTrainingPlan.command.ts"
 import { StartsTooEarly } from "../src/Training/StartsTooEarly.rejection.ts"
 import { StopTrainingPlan, TrainingPlanStopped } from "../src/Training/StopTrainingPlan.command.ts"
@@ -399,6 +402,18 @@ describe("TrainingPlan", () => {
     ),
   )
 
+  it.effect("a plan stops rather than plan a cycle past the last day it can hold", () => {
+    const last = generateCycle(1, LATEST_START, settings)
+    return story(
+      as(climber("me")),
+      clock(`${isoOf(LATEST_START)}T00:00:00Z`),
+      when(new StartTrainingPlan({ climberId: me, startsOn: LATEST_START, baselineGrade: "V5", sessionsPerWeek: 3 })),
+      then(plan, new CyclePlanned({ climberId: me, cycle: last })),
+      clock(`${isoOf(last.endsOn)}T00:00:00Z`),
+      then(plan, new CycleEnded({ cycleNumber: 1 }), new TrainingPlanStopped()),
+    )
+  })
+
   it.effect("an agent may start and adjust a climber's plan", () =>
     story(
       as(agent("coach")),
@@ -409,6 +424,132 @@ describe("TrainingPlan", () => {
       then(plan, new CyclePlanned({ climberId: me, cycle: cycle1 })),
       when(new AdjustNextCycle({ climberId: me, sessionsPerWeek: 4 })),
       then(plan, new NextCycleAdjusted({ settings: { ...settings, sessionsPerWeek: 4 } })),
+    ),
+  )
+})
+
+describe("ReviseCurrentCycle", () => {
+  const settings: CycleSettings = { baselineGrade: "V5", sessionsPerWeek: 3, weeks: DEFAULT_WEEKS }
+  const start = dayOf("2027-01-04")
+  const cycle1 = generateCycle(1, start, settings)
+  const startPlan = [
+    as(climber("me")),
+    clock("2027-01-03T12:00:00Z"),
+    when(new StartTrainingPlan({ climberId: me, startsOn: start, baselineGrade: "V5", sessionsPerWeek: 3 })),
+    then(plan, new CyclePlanned({ climberId: me, cycle: cycle1 })),
+  ] as const
+  const revise = (to: CycleSettings, startsOn = start) => new ReviseCurrentCycle({ climberId: me, startsOn, ...to })
+  /** Cycle 1 replanned with `revised` from `startsOn`, keeping the workouts of its first `done` weeks. */
+  const revised = (revisedSettings: CycleSettings, done: number, startsOn = start): Cycle => {
+    const fresh = generateCycle(1, startsOn, revisedSettings)
+    return {
+      ...fresh,
+      weeks: fresh.weeks.map((week, i) => (i < done ? { ...week, workouts: cycle1.weeks[i]!.workouts } : week)),
+    }
+  }
+
+  it.effect("a longer phase moves the rollover later, and the old end passes quietly", () => {
+    const longer = { ...settings, weeks: { ...DEFAULT_WEEKS, capacity: 6 } }
+    const cycle = revised(longer, 2)
+    return story(
+      ...startPlan,
+      clock("2027-01-20T12:00:00Z"),
+      when(revise(longer)),
+      then(plan, new CycleRevised({ climberId: me, cycle, next: longer })),
+      view(ClimberDashboard, me, { plan: { status: "Active", current: cycle, next: longer } }),
+      clock(`${isoOf(cycle1.endsOn)}T00:00:00Z`),
+      then(plan),
+      clock("2027-04-19T00:00:00Z"),
+      then(
+        plan,
+        new CycleEnded({ cycleNumber: 1 }),
+        new CyclePlanned({ climberId: me, cycle: generateCycle(2, dayOf("2027-04-19"), longer) }),
+      ),
+    )
+  })
+
+  it.effect("shorter phases move the rollover earlier", () => {
+    const shorter = { ...settings, weeks: { capacity: 4, strength: 4, power: 3, deload: 1 } }
+    return story(
+      ...startPlan,
+      clock("2027-01-20T12:00:00Z"),
+      when(revise(shorter)),
+      then(plan, new CycleRevised({ climberId: me, cycle: revised(shorter, 2), next: shorter })),
+      clock("2027-03-29T00:00:00Z"),
+      then(
+        plan,
+        new CycleEnded({ cycleNumber: 1 }),
+        new CyclePlanned({ climberId: me, cycle: generateCycle(2, dayOf("2027-03-29"), shorter) }),
+      ),
+    )
+  })
+
+  it.effect("a new baseline replans from this week on, and the next cycle follows it", () => {
+    const harder = { ...settings, baselineGrade: "V6" } as const
+    const cycle = revised(harder, 2)
+    return story(
+      ...startPlan,
+      clock("2027-01-20T12:00:00Z"),
+      when(revise(harder)),
+      then(plan, new CycleRevised({ climberId: me, cycle, next: harder })),
+      clock(`${isoOf(cycle1.endsOn)}T00:00:00Z`),
+      then(plan, new CycleEnded({ cycleNumber: 1 }), new CyclePlanned({ climberId: me, cycle: generateCycle(2, cycle1.endsOn, harder) })),
+    )
+  })
+
+  it.effect("a revision also sets what the next cycle is generated from", () => {
+    const fewer = { ...settings, sessionsPerWeek: 2 }
+    return story(
+      ...startPlan,
+      when(new AdjustNextCycle({ climberId: me, baselineGrade: "V6" })),
+      then(plan, new NextCycleAdjusted({ settings: { ...settings, baselineGrade: "V6" } })),
+      when(revise(fewer)),
+      then(plan, new CycleRevised({ climberId: me, cycle: revised(fewer, -1), next: fewer })),
+    )
+  })
+
+  it.effect("a cycle can be pushed back after time off", () => {
+    const later = dayOf("2027-02-01")
+    return story(
+      ...startPlan,
+      clock("2027-02-15T12:00:00Z"),
+      when(revise(settings, later)),
+      then(plan, new CycleRevised({ climberId: me, cycle: revised(settings, 2, later), next: settings })),
+      clock("2027-05-10T00:00:00Z"),
+      then(plan, new CycleEnded({ cycleNumber: 1 }), new CyclePlanned({ climberId: me, cycle: generateCycle(2, dayOf("2027-05-10"), settings) })),
+    )
+  })
+
+  it.effect("weeks already done keep their phase", () => {
+    const strengthOnce = { ...settings, weeks: { capacity: 5, strength: 1, power: 7, deload: 1 } }
+    return story(
+      ...startPlan,
+      // Week 7: the second strength week.
+      clock("2027-02-15T12:00:00Z"),
+      when(revise({ ...settings, weeks: { ...DEFAULT_WEEKS, capacity: 4, power: 5 } })),
+      rejected(new ChangesPastWeeks({ firstEditableWeek: 7 })),
+      // Cutting strength to the week already done turns this week to power.
+      when(revise(strengthOnce)),
+      then(plan, new CycleRevised({ climberId: me, cycle: revised(strengthOnce, 6), next: strengthOnce })),
+    )
+  })
+
+  it.effect("refuses a cycle that would end by today, or outside 3-4 months, or someone else's", () =>
+    story(
+      as(climber("me")),
+      when(revise(settings)),
+      rejected(new NoActivePlan()),
+      ...startPlan,
+      when(revise({ ...settings, weeks: { capacity: 8, strength: 8, power: 2, deload: 0 } })),
+      rejected(new CycleLengthOutOfRange({ totalWeeks: 18, min: 12, max: 17 })),
+      // The last week: thirteen weeks would have ended yesterday.
+      clock("2027-04-06T12:00:00Z"),
+      when(revise({ ...settings, weeks: { ...DEFAULT_WEEKS, power: 3 } })),
+      rejected(new EndsInThePast({ endsOn: dayOf("2027-04-05") })),
+      as(climber("someone-else")),
+      when(revise(settings)),
+      rejected(new NotYours()),
+      view(ClimberDashboard, me, { plan: { status: "Active", current: cycle1, next: settings } }),
     ),
   )
 })

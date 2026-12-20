@@ -75,15 +75,17 @@ const addToWeek = (
     .slice(-PROGRESS_WEEKS)
 }
 
+/** The climber's training plan: the cycle running (or the last one, once stopped) and what the next is generated from. */
+export const PlanState = Schema.Struct({
+  status: Schema.Literals(["Active", "Stopped"]),
+  current: Cycle,
+  next: CycleSettings,
+})
+export type PlanState = typeof PlanState.Type
+
 /** What the dashboard holds for one climber. */
 export const DashboardState = Schema.Struct({
-  plan: Schema.NullOr(
-    Schema.Struct({
-      status: Schema.Literals(["Active", "Stopped"]),
-      current: Cycle,
-      next: CycleSettings,
-    }),
-  ),
+  plan: Schema.NullOr(PlanState),
   openSessions: Schema.Array(
     Schema.Struct({
       sessionId: ClimbSessionId,
@@ -114,7 +116,7 @@ const sessionLists = (rows: ReadonlyArray<typeof SessionRow.Type>, weeks: Readon
 export class ClimberDashboard extends Domain.View(
   "ClimberDashboard",
   {
-    version: 1,
+    version: 2,
     from: [ClimbSession, TrainingPlan],
     key: ClimberId,
     middleware: [SignedIn],
@@ -125,6 +127,7 @@ export class ClimberDashboard extends Domain.View(
       ClimbSessionDeleted: ({ event }) => event.climberId,
       CyclePlanned: ({ event }) => event.climberId,
       NextCycleAdjusted: ({ source }) => source.id,
+      CycleRevised: ({ event }) => event.climberId,
       TrainingPlanStopped: ({ source }) => source.id,
     },
     state: DashboardState,
@@ -169,6 +172,7 @@ export class ClimberDashboard extends Domain.View(
         plan: { status: "Active" as const, current: e.cycle, next: e.cycle.settings },
       }),
       NextCycleAdjusted: (d, e) => ({ ...d, plan: d.plan && { ...d.plan, next: e.settings } }),
+      CycleRevised: (d, e) => ({ ...d, plan: d.plan && { ...d.plan, current: e.cycle, next: e.next } }),
       TrainingPlanStopped: (d) => ({ ...d, plan: d.plan && { ...d.plan, status: "Stopped" as const } }),
     },
   },

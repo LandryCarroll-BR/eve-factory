@@ -6,7 +6,7 @@ import { NotYours } from "../NotYours.rejection.ts"
 import { SignedIn } from "../SignedIn.middleware.ts"
 import { CycleLengthOutOfRange } from "./CycleLengthOutOfRange.rejection.ts"
 import { CyclePlanned } from "./CyclePlanned.event.ts"
-import { IsoDate, PhaseWeeks, SessionsPerWeek } from "./Periodization.ts"
+import { PhaseWeeks, SessionsPerWeek, StartDate } from "./Periodization.ts"
 import { StartsTooEarly } from "./StartsTooEarly.rejection.ts"
 
 export class PlanAlreadyActive extends Domain.Rejection("PlanAlreadyActive") {}
@@ -21,7 +21,7 @@ export class StartTrainingPlan extends Domain.Command(
     middleware: [SignedIn],
     input: {
       climberId: ClimberId,
-      startsOn: IsoDate,
+      startsOn: StartDate,
       baselineGrade: Grade,
       sessionsPerWeek: SessionsPerWeek,
       /** Leave out for the default 5 / 4 / 4 / 1 weeks. */
