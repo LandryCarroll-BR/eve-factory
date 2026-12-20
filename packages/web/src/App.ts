@@ -7,7 +7,7 @@ import { type Cycle, dayOf, type Week, WORKOUTS, weekOn } from "@climb/domain/Tr
 import * as Option from "effect/Option"
 import * as AsyncResult from "effect/reactivity/AsyncResult"
 import * as Schema from "effect/Schema"
-import { Command, UiSchema } from "effect/ui"
+import { Command, Route, Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { ClimbingUI } from "./Climbing.ts"
 import { Feedback } from "./Feedback.ts"
@@ -17,10 +17,24 @@ import { Setup } from "./Setup.ts"
 
 type Dashboard = DashboardState
 
+export const AppRoute = Route.union({
+  Today: Route.make("/"),
+  Plan: Route.make("/plan"),
+  Progress: Route.make("/progress"),
+  NotFound: Route.make("/*"),
+})
+
+// History owns the section URL, never a snapshot of Log or its session ID.
+export const appRouterOptions = { routes: AppRoute, restore: false } as const
+
+const section = (route: typeof AppRoute.Type) => route._tag === "NotFound" ? "Today" : route._tag
+const navigate = (tab: Exclude<Tab, "Log">) => Router.push(AppRoute, AppRoute[tab]()).pipe(Command.asNoop)
+
 export const Tab = Schema.Literals(["Today", "Log", "Plan", "Progress"])
 export type Tab = typeof Tab.Type
 
 export const AppMessage = UiSchema.TaggedEnum({
+  ChangedRoute: { route: AppRoute },
   ClickedTab: { tab: Tab },
   ClickedStartSession: { plannedWorkout: Schema.NullOr(PlannedWorkout) },
   SucceededStartSession: { sessionId: ClimbSessionId },
@@ -38,6 +52,7 @@ export const AppMessage = UiSchema.TaggedEnum({
 export type AppMessage = typeof AppMessage.Type
 
 export const AppProps = Schema.Struct({
+  route: AppRoute,
   climberId: ClimberId,
   /** Names this page load's new sessions and problems, so ids are unique across reloads. */
   seed: Schema.String,
@@ -47,6 +62,7 @@ export const AppProps = Schema.Struct({
 export type AppProps = typeof AppProps.Type
 
 export const AppModel = Schema.Struct({
+  route: AppRoute,
   tab: Tab,
   /** The session open on the Log tab. */
   session: Schema.NullOr(ClimbSessionId),
@@ -284,9 +300,31 @@ export const App = Html.component({
     dashboard: { query: ClimbingUI.ClimberDashboard, args: ({ props }) => ({ key: props.climberId }) },
   },
 }).make({
-  init: () => ({ tab: "Today", session: null, confirming: null, started: 0, nextBaseline: null, notice: null, error: null }),
+  init: ({ props }) => ({
+    route: props.route,
+    tab: section(props.route),
+    session: null,
+    confirming: null,
+    started: 0,
+    nextBaseline: null,
+    notice: null,
+    error: null,
+  }),
+  subscriptions: ({ model }) => [
+    Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
+  ],
   update: {
-    ClickedTab: ($, { tab }) => $.evolve({ tab, confirming: null, notice: null, error: null }),
+    ChangedRoute: ($, { route }) => {
+      const tab = section(route)
+      // Finish and delete already selected their destination with a notice.
+      return $.evolve({ route, tab, confirming: null, error: null, notice: tab === $.model.tab ? $.model.notice : null })
+    },
+    ClickedTab: ($, { tab }) => {
+      if (tab === "Log" && $.model.session === null) return $.model
+      if (tab !== "Log" && tab !== $.model.route._tag) return $.run(navigate(tab))
+      // Log overlays the current section, so leaving it may not change the URL.
+      return $.evolve({ tab, confirming: null, notice: null, error: null })
+    },
     SelectedDelete: ($, { sessionId }) => $.evolve({ confirming: sessionId, notice: null, error: null }),
     ConfirmedDelete: ($, { sessionId }) =>
       $.evolve({ confirming: null }).run(
@@ -297,11 +335,17 @@ export const App = Html.component({
           }),
         ),
       ),
-    SucceededDelete: ($, { sessionId }) => $.evolve({
-      session: $.model.session === sessionId ? null : $.model.session,
-      tab: $.model.session === sessionId && $.model.tab === "Log" ? "Today" : $.model.tab,
-      notice: "Session deleted.",
-    }),
+    SucceededDelete: ($, { sessionId }) => {
+      const active = $.model.session === sessionId
+      const exitLog = active && $.model.tab === "Log"
+      const next = $.evolve({
+        session: active ? null : $.model.session,
+        tab: exitLog ? "Today" : $.model.tab,
+        notice: "Session deleted.",
+        error: null,
+      })
+      return exitLog ? next.run(navigate("Today")) : next
+    },
     ClickedStartSession: ($, { plannedWorkout }) => {
       const sessionId = ClimbSessionId.make(`${$.props.seed}:${$.model.started}`)
       return $.evolve({ started: $.model.started + 1, error: null }).run(
@@ -315,9 +359,13 @@ export const App = Html.component({
         ),
       )
     },
-    SucceededStartSession: ($, { sessionId }) => $.evolve({ session: sessionId, tab: "Log", confirming: null }),
-    ClickedResume: ($, { sessionId }) => $.evolve({ session: sessionId, tab: "Log", confirming: null }),
-    FinishedSession: ($) => $.evolve({ session: null, tab: "Progress", confirming: null, notice: "Session saved." }),
+    SucceededStartSession: ($, { sessionId }) =>
+      $.evolve({ session: sessionId, tab: "Log", confirming: null, notice: null, error: null }),
+    ClickedResume: ($, { sessionId }) =>
+      $.evolve({ session: sessionId, tab: "Log", confirming: null, notice: null, error: null }),
+    FinishedSession: ($) =>
+      $.evolve({ session: null, tab: "Progress", confirming: null, notice: "Session saved.", error: null })
+        .run(navigate("Progress")),
     SelectedNextBaseline: ($, { grade }) => $.evolve({ nextBaseline: grade }),
     ClickedSaveNextBaseline: ($) =>
       $.model.nextBaseline === null
@@ -387,7 +435,7 @@ export const App = Html.component({
         model.error !== null && h.p.attr("role", "alert").children(model.error),
         content,
         model.tab === "Log" && model.session !== null && deleteSession(h, model, model.session),
-        Feedback(h, { props: { tab: model.tab } }),
+        Feedback(h, { key: model.tab, props: { tab: model.tab } }),
       ),
       h.nav.class("tabs").attr("aria-label", "Sections").children(
         ...tabs.map((tab) =>

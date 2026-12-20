@@ -11,11 +11,14 @@ import { SignedIn } from "@climb/domain/SignedIn.middleware"
 import { it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
+import * as HttpClient from "effect/http/HttpClient"
+import * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as Layer from "effect/Layer"
-import { Component } from "effect/ui"
+import { Component, Router } from "effect/ui"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { TestHost } from "effect/ui/testing"
-import { App } from "../src/App.ts"
+import { expect } from "vitest"
+import { App, AppRoute, appRouterOptions } from "../src/App.ts"
 import { ClimbingUI } from "../src/Climbing.ts"
 import { LogSession } from "../src/LogSession.ts"
 
@@ -31,17 +34,171 @@ const Client = ClimberApi.layerClientInProcess.pipe(
 
 const sessionId = ClimbSessionId.make("s-1")
 
+const testLayers = Layer.mergeAll(Client, TestHost.layer(), FetchHttpClient.layer)
+const router = (history = Router.memoryHistory()) => Router.memory({ ...appRouterOptions, history })
+const appLayers = (history?: ReturnType<typeof Router.memoryHistory>) => Layer.merge(testLayers, router(history))
+
+const climberId = ClimberId.make("me")
+const mountApp = (today = "2027-01-05") => Effect.gen(function* () {
+  const client = yield* ClimberApi.Client
+  const play = yield* HtmlPlay.make(
+    App.pipe(Component.provide(ClimbingUI.layer.pipe(Layer.provide(Layer.succeed(ClimberApi.Client, client))))),
+    Router.props(AppRoute).pipe(Effect.map(({ route }) => ({ route, climberId, seed: "test", today }))),
+  )
+  const button = (name: string) => HtmlLocator.role("button", { name })
+  const click = (name: string) => play.click(button(name))
+  const section = (name: string) => Effect.gen(function* () {
+    yield* play.expect(HtmlLocator.role("heading", { name: name === "Log" ? "Session" : name })).toExist()
+    yield* play.expect(button(name)).toHaveAttribute("aria-current", "page")
+  })
+  return { play, click, section }
+})
+
+// Memory history sees the path inside the browser's hash.
+for (const [url, tab, content] of [
+  ["/", "Today", /Start an unplanned session/],
+  ["/plan", "Plan", /Next cycle/],
+  ["/progress", "Progress", /Finish a session to see/],
+  ["/log/stale", "Today", /Start an unplanned session/],
+] as const) {
+  it.live(`loads and reloads ${url} on ${tab}`, () => {
+    const history = Router.memoryHistory(url)
+    const check = Effect.gen(function* () {
+      const client = yield* ClimberApi.Client
+      yield* client.StartTrainingPlan({ climberId, startsOn: dayAt(Date.now()), baselineGrade: "V4", sessionsPerWeek: 3 })
+      const { play, section } = yield* mountApp()
+      yield* section(tab)
+      yield* play.expect(HtmlLocator.role("main")).toHaveText(content)
+    })
+    return Effect.gen(function* () {
+      yield* check.pipe(Effect.scoped, Effect.provide(appLayers(history)))
+      yield* check.pipe(Effect.scoped, Effect.provide(appLayers(history)))
+    })
+  })
+}
+
+it.live("keeps content and feedback aligned across tab clicks, Back and Forward", () => {
+  const history = Router.memoryHistory()
+  const sent: Array<unknown> = []
+  const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    sent.push(await new Request(input, init).json())
+    return Response.json({ number: 42, url: "https://github.com/x/y/issues/42" }, { status: 201 })
+  }) as typeof globalThis.fetch
+  const feedbackClient = Layer.effect(
+    HttpClient.HttpClient,
+    Effect.map(HttpClient.HttpClient, HttpClient.mapRequest(HttpClientRequest.prependUrl("http://climb.test"))),
+  ).pipe(Layer.provide(FetchHttpClient.layer), Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetch)))
+  return Effect.gen(function* () {
+    const client = yield* ClimberApi.Client
+    yield* client.StartTrainingPlan({ climberId, startsOn: dayAt(Date.now()), baselineGrade: "V4", sessionsPerWeek: 3 })
+    const { play, click, section } = yield* mountApp()
+    const check = (tab: string, content: RegExp) => Effect.gen(function* () {
+      yield* section(tab)
+      yield* play.expect(HtmlLocator.role("main")).toHaveText(content)
+      yield* play.expect(HtmlLocator.role("alert")).toHaveCount(0)
+      yield* click("Send feedback")
+      yield* play.type(HtmlLocator.label("What would make Climb Log better?"), "Test note")
+      yield* click("Send")
+      yield* play.expect(HtmlLocator.role("status")).toHaveText(/Filed as #42/)
+      expect(sent.shift()).toEqual({ text: "Test note", tab })
+      // Leave an error visible to check the next navigation clears it.
+      yield* click("Send feedback")
+      yield* click("Send")
+      yield* play.expect(HtmlLocator.role("alert")).toHaveText("Write something first.")
+    })
+    yield* check("Today", /Start an unplanned session/)
+    yield* click("Plan")
+    yield* check("Plan", /Next cycle/)
+    yield* click("Plan")
+    yield* click("Progress")
+    yield* check("Progress", /Finish a session to see/)
+    yield* click("Today")
+    yield* check("Today", /Start an unplanned session/)
+    expect(history.entries()).toEqual(["/", "/plan", "/progress", "/"])
+    history.go(-1)
+    yield* check("Progress", /Finish a session to see/)
+    history.go(-1)
+    yield* check("Plan", /Next cycle/)
+    history.go(1)
+    yield* check("Progress", /Finish a session to see/)
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(Client, TestHost.layer(), feedbackClient, router(history))))
+})
+
+for (const afterBack of [false, true]) {
+  it.live(`refreshing ${afterBack ? "after Back from Today" : "directly from Log"} restores Plan and allows Resume`, () => {
+    const history = Router.memoryHistory("/plan")
+    return Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const { click, section } = yield* mountApp()
+        yield* click("Just log a session")
+        yield* section("Log")
+        if (afterBack) {
+          yield* click("Today")
+          yield* section("Today")
+          history.go(-1)
+          yield* section("Plan")
+        }
+        expect(history.current().url).toBe("/plan")
+      }).pipe(Effect.scoped, Effect.provide(router(history)))
+
+      // A fresh router reads the same Plan entry, including any saved model.
+      yield* Effect.gen(function* () {
+        const { play, click, section } = yield* mountApp()
+        yield* section("Plan")
+        yield* play.expect(HtmlLocator.role("button", { name: "Log" })).toHaveCount(0)
+        yield* click("Today")
+        yield* click("Resume")
+        yield* section("Log")
+        yield* click("Delete session")
+        history.go(-1)
+        yield* section("Plan")
+        yield* click("Log")
+        yield* play.expect(HtmlLocator.role("button", { name: "Confirm delete" })).toHaveCount(0)
+      }).pipe(Effect.scoped, Effect.provide(router(history)))
+    }).pipe(Effect.provide(testLayers))
+  })
+}
+
+for (const finish of [true, false]) {
+  it.live(`keeps Log temporary and routes after ${finish ? "finish" : "delete"}`, () => {
+    const history = Router.memoryHistory("/plan")
+    return Effect.gen(function* () {
+      const { play, click, section } = yield* mountApp()
+      yield* click("Just log a session")
+      yield* section("Log")
+      yield* click("Plan")
+      yield* section("Plan")
+      expect(history.entries()).toEqual(["/plan"])
+      yield* click("Today")
+      yield* click("Resume")
+      yield* section("Log")
+      yield* click("Plan")
+      yield* click("Log")
+      yield* section("Log")
+      if (finish) {
+        yield* click("Finish session")
+        yield* click("Save session")
+      } else {
+        yield* click("Delete session")
+        yield* click("Confirm delete")
+      }
+      yield* section(finish ? "Progress" : "Today")
+      yield* play.expect(HtmlLocator.role("status")).toHaveText(finish ? "Session saved." : "Session deleted.")
+      expect(history.entries()).toEqual(["/plan", "/", "/plan", finish ? "/progress" : "/"])
+      history.go(-1)
+      yield* section("Plan")
+      yield* play.expect(HtmlLocator.role("button", { name: "Log" })).toHaveCount(0)
+    }).pipe(Effect.scoped, Effect.provide(appLayers(history)))
+  })
+}
+
 for (const finished of [false, true]) {
   it.live(`can cancel or confirm deletion of ${finished ? "a finished" : "an open"} session without a plan`, () =>
     Effect.gen(function* () {
       const client = yield* ClimberApi.Client
-      const climberId = ClimberId.make("me")
       yield* client.StartClimbSession({ sessionId, climberId, plannedWorkout: null })
       if (finished) yield* client.FinishClimbSession({ sessionId, rpe: 6, notes: null })
-      const play = yield* HtmlPlay.make(
-        App.pipe(Component.provide(ClimbingUI.layer.pipe(Layer.provide(Layer.succeed(ClimberApi.Client, client))))),
-        { climberId, seed: "test", today: "2027-01-05" },
-      )
+      const { play } = yield* mountApp("2027-01-05")
       const click = (name: string) => play.click(HtmlLocator.role("button", { name }))
       if (finished) yield* click("Progress")
       yield* click("Delete session")
@@ -50,7 +207,7 @@ for (const finished of [false, true]) {
       yield* click("Confirm delete")
       yield* play.expect(HtmlLocator.role("main")).toHaveText(finished ? /Finish a session to see/ : /Just log a session/)
       yield* play.expect(HtmlLocator.role("status")).toHaveText("Session deleted.")
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(Client, TestHost.layer(), FetchHttpClient.layer))),
+    }).pipe(Effect.scoped, Effect.provide(appLayers())),
   )
 }
 
@@ -58,7 +215,6 @@ for (const grade of [null, "V10"] as const) {
   it.live(`shows ${grade ?? "—"} as the hardest send in Progress`, () =>
     Effect.gen(function* () {
       const client = yield* ClimberApi.Client
-      const climberId = ClimberId.make("me")
       const now = new Date()
       yield* client.StartTrainingPlan({ climberId, startsOn: dayAt(now.getTime()), baselineGrade: "V4", sessionsPerWeek: 3 })
       yield* client.StartClimbSession({ sessionId, climberId, plannedWorkout: null })
@@ -69,13 +225,10 @@ for (const grade of [null, "V10"] as const) {
         })
       }
       yield* client.FinishClimbSession({ sessionId, rpe: 6, notes: null })
-      const play = yield* HtmlPlay.make(
-        App.pipe(Component.provide(ClimbingUI.layer.pipe(Layer.provide(Layer.succeed(ClimberApi.Client, client))))),
-        { climberId, seed: "test", today: now.toISOString().slice(0, 10) },
-      )
+      const { play } = yield* mountApp(now.toISOString().slice(0, 10))
       yield* play.click(HtmlLocator.role("button", { name: "Progress" }))
       yield* play.expect(HtmlLocator.role("main")).toHaveText(grade === null ? /—\s*hardest/ : /V10\s*hardest/)
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(Client, TestHost.layer(), FetchHttpClient.layer))),
+    }).pipe(Effect.scoped, Effect.provide(appLayers())),
   )
 }
 
@@ -97,5 +250,5 @@ it.live("logs a problem, and the session list shows it", () =>
     yield* play.expect(HtmlLocator.role("list", { name: "Logged problems" })).toHaveText(/V5\s*Sent\s*3 tries · Crimp/)
     // Ready for the next problem: same grade, back to a flash.
     yield* play.expect(HtmlLocator.role("button", { name: "Log V5 flash" })).toHaveText("Log V5 flash")
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(Client, TestHost.layer(), FetchHttpClient.layer))),
+  }).pipe(Effect.scoped, Effect.provide(testLayers)),
 )

@@ -7,9 +7,9 @@ import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as Layer from "effect/Layer"
 import * as Socket from "effect/socket/Socket"
-import { Component } from "effect/ui"
-import { BrowserHost } from "effect/ui/html"
-import { App } from "./App.ts"
+import { Component, Router } from "effect/ui"
+import { BrowserHost, BrowserRouter } from "effect/ui/html"
+import { App, AppRoute, appRouterOptions } from "./App.ts"
 import { ClimbingUI } from "./Climbing.ts"
 import { localToday } from "./format.ts"
 import { SignIn } from "./SignIn.ts"
@@ -42,9 +42,11 @@ const Main = Layer.unwrap(
     if (!(yield* hasSession)) return BrowserHost.mount(SignIn, {}, root)
     return BrowserHost.mount(
       App.pipe(Component.provide(ClimbingUI.layer)),
-      { climberId: CLIMBER, seed: crypto.randomUUID(), today: localToday(new Date()) },
+      Router.props(AppRoute).pipe(
+        Effect.map(({ route }) => ({ route, climberId: CLIMBER, seed: crypto.randomUUID(), today: localToday(new Date()) })),
+      ),
       root,
-    ).pipe(Layer.provide(Connection))
+    ).pipe(Layer.provide([Connection, BrowserRouter.layerHash(appRouterOptions)]))
   }),
 ).pipe(Layer.provide(FetchHttpClient.layer))
 
