@@ -47,6 +47,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   SelectedNextBaseline: { grade: Grade },
   ClickedSaveNextBaseline: {},
   ClickedStopPlan: {},
+  ClickedRestartPlan: {},
   SucceededPlanChange: { notice: Schema.String },
   FailedCommand: { reason: Schema.String },
 })
@@ -223,6 +224,12 @@ const planView = (h: H, dashboard: Dashboard, model: AppModel, today: string) =>
         ),
         Button(h, { onPress: AppMessage.ClickedStopPlan() }).class("link danger").children("Stop the plan"),
       ),
+    plan.status === "Stopped" &&
+      h.div.class("card stack").children(
+        h.h2("Training plan stopped"),
+        h.p.class("muted").children("Restart to begin a new cycle today with your next cycle settings."),
+        Button(h, { onPress: AppMessage.ClickedRestartPlan() }).class("primary").children("Restart plan"),
+      ),
   )
 }
 
@@ -391,6 +398,21 @@ export const App = Html.component({
           }),
         ),
       ),
+    ClickedRestartPlan: ($) => {
+      const snapshot = Option.getOrNull(AsyncResult.value($.queries.dashboard))
+      const plan = snapshot && Option.getOrNull(snapshot.state)?.plan
+      if (plan?.status !== "Stopped") return $.model
+      return $.evolve({ notice: null, error: null }).run(
+        ClimbingUI.StartTrainingPlan.make({
+          input: { climberId: $.props.climberId, startsOn: dayOf($.props.today), ...plan.next },
+        }).pipe(
+          Command.match({
+            onSuccess: () => AppMessage.SucceededPlanChange({ notice: "Plan restarted." }),
+            onFailure: failed,
+          }),
+        ),
+      )
+    },
     SucceededPlanChange: ($, { notice }) => $.evolve({ notice, nextBaseline: null }),
     FailedCommand: ($, { reason }) => $.evolve({ error: reason }),
   },
