@@ -7,7 +7,7 @@ import { implementerApproval } from "../../lib/approval"
 // (agent/lib/stations.ts). The orchestrator opens the pull request.
 export default defineAgent({
   description: "Implement a plan on a factory/* branch, run verify until it passes, and push.",
-  model: openai("gpt-6.3-astra"),
+  model: openai("gpt-6.2-sol"),
   approval: implementerApproval,
   tool: false,
 })

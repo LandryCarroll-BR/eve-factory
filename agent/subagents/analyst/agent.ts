@@ -6,7 +6,7 @@ import { readOnlyApproval } from "../../lib/approval"
 // and returns a Plan (agent/lib/stations.ts). Only the pipeline calls it.
 export default defineAgent({
   description: "Read the repository and turn a request into a plan with acceptance criteria. Read-only.",
-  model: openai("gpt-6.3-astra"),
+  model: openai("gpt-6-luna"),
   approval: readOnlyApproval,
   tool: false,
 })
