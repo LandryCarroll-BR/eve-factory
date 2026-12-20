@@ -12,8 +12,12 @@ export const DEPLOY_WORKFLOW = "deploy.yml"
 /** The CI job (.github/workflows/ci.yml) that must be green on the deployed commit. */
 export const DEPLOY_CHECK = "check"
 
-/** The deployed Climb Log. */
-export const APP_URL = "https://eve-factory-climbingapp-prod-dr355xe65jjtduy2.carroll-landry.workers.dev"
+/**
+ * The deployed Climb Log: `appUrl("prod")` from stages.ts at the repo root,
+ * written out because the agent's bundle imports nothing outside agent/. A
+ * test (test/agent/deploy.test.ts) keeps the two in step.
+ */
+export const APP_URL = "https://climb-log.carroll-landry.workers.dev"
 
 /** How long the tool waits for the workflow run, and how often it looks. */
 export const DEPLOY_POLL_SECONDS = 30

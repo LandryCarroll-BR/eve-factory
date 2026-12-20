@@ -1,13 +1,22 @@
 name: Deploy
 
-# Deploys Climb Log (alchemy.run.ts) to stage prod. The factory's `deploy` tool
-# (agent/tools/deploy.ts) dispatches it as the GitHub App after a person
-# approves the commit; a maintainer can also run it by hand. Secrets live in the
-# `production` environment, which allows only main and factory/* branches.
-# State is in the account's Cloudflare state store, shared with local deploys.
+# Deploys Climb Log (alchemy.run.ts) to stage prod, at
+# https://climb-log.carroll-landry.workers.dev (stages.ts). It runs:
+# - on its own when CI passes on a commit pushed to main (a merged PR), and
+#   deploys that commit;
+# - when the factory's `deploy` tool (agent/tools/deploy.ts) dispatches it as
+#   the GitHub App after a person approves the commit, or a maintainer runs it
+#   by hand.
+# Secrets live in the `production` environment, which allows only main and
+# factory/* branches. State is in the account's Cloudflare state store, shared
+# with local deploys. PR previews are preview.yml.
 
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
 
 permissions:
   contents: read
@@ -18,10 +27,14 @@ concurrency:
 
 jobs:
   deploy:
+    # From CI: only a green run on a push to main, never a PR's run.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     environment:
       name: production
-      url: https://eve-factory-climbingapp-prod-dr355xe65jjtduy2.carroll-landry.workers.dev
+      url: https://climb-log.carroll-landry.workers.dev
     timeout-minutes: 25
     env:
       CI: "true"
@@ -32,7 +45,10 @@ jobs:
       FACTORY_INTAKE_TOKEN: ${{ secrets.FACTORY_INTAKE_TOKEN }}
       FACTORY_INTAKE_URL: ${{ secrets.FACTORY_INTAKE_URL }}
     steps:
+      # The commit CI checked, not whatever main is now.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
@@ -46,3 +62,11 @@ jobs:
         env:
           CLIMB_MCP_URL: https://eve-factory-climbingworker-prod-vl6bozqd2fnxwemf.carroll-landry.workers.dev/mcp
         run: bun scripts/smoke-deploy.ts
+      - name: Summary
+        run: |
+          {
+            echo "### Climb Log deployed to prod"
+            echo
+            echo "- App: https://climb-log.carroll-landry.workers.dev"
+            echo "- Commit: \`$(git rev-parse --short HEAD)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
