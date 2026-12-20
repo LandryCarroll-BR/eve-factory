@@ -2,8 +2,8 @@ import type { DashboardState } from "@climb/domain/Climber/ClimberDashboard.view
 import { ClimberId } from "@climb/domain/Climber/Climber.id"
 import { ClimbSessionId } from "@climb/domain/ClimbSession/ClimbSession.id"
 import { PlannedWorkout } from "@climb/domain/ClimbSession/PlannedWorkout"
-import { GRADES, Grade, gradeIndex, hardest } from "@climb/domain/Grade"
-import { type Cycle, dayOf, PHASES, type Week, WORKOUTS, weekOn } from "@climb/domain/Training/Periodization"
+import { type Grade, gradeIndex, hardest } from "@climb/domain/Grade"
+import { type Cycle, dayOf, type Week, WORKOUTS, weekOn } from "@climb/domain/Training/Periodization"
 import * as Option from "effect/Option"
 import * as AsyncResult from "effect/reactivity/AsyncResult"
 import * as Schema from "effect/Schema"
@@ -14,6 +14,7 @@ import { ClimbingUI } from "./Climbing.ts"
 import { Feedback } from "./Feedback.ts"
 import { describeFailure, phaseClass, shortDate, shortDay, workoutTitle } from "./format.ts"
 import { LogSession } from "./LogSession.ts"
+import { Plan } from "./Plan.ts"
 import { Setup } from "./Setup.ts"
 
 type Dashboard = DashboardState
@@ -44,10 +45,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   SelectedDelete: { sessionId: Schema.NullOr(ClimbSessionId) },
   ConfirmedDelete: { sessionId: ClimbSessionId },
   SucceededDelete: { sessionId: ClimbSessionId },
-  SelectedNextBaseline: { grade: Grade },
-  ClickedSaveNextBaseline: {},
-  ClickedStopPlan: {},
-  ClickedRestartPlan: {},
   SucceededPlanChange: { notice: Schema.String },
   FailedCommand: { reason: Schema.String },
 })
@@ -71,7 +68,6 @@ export const AppModel = Schema.Struct({
   confirming: Schema.NullOr(ClimbSessionId),
   /** How many sessions this page has started, for the next session id. */
   started: Schema.Int,
-  nextBaseline: Schema.NullOr(Grade),
   notice: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
 })
@@ -175,64 +171,6 @@ const lastSession = (h: H, dashboard: Dashboard) => {
   )
 }
 
-const planView = (h: H, dashboard: Dashboard, model: AppModel, today: string) => {
-  const plan = dashboard.plan
-  if (plan === null) return null
-  const cycle = plan.current
-  const now = weekOn(cycle, dayOf(today))
-  const nextBaseline = model.nextBaseline ?? plan.next.baselineGrade
-  return h.div.class("stack").children(
-    h.div.class("card stack").children(
-      h.div.class("row spread").children(
-        h.h2(`Cycle ${cycle.number}`),
-        h.span.class("muted").children(`${shortDay(cycle.startsOn)} – ${shortDay(cycle.endsOn)}`),
-      ),
-      h.div.class("timeline").attr("aria-label", "Weeks").children(
-        ...cycle.weeks.map((week) =>
-          h.div
-            .key(String(week.week))
-            .class("week", phaseClass(week.phase), now?.week === week.week && "now", (now?.week ?? 0) > week.week && "past")
-            .attr("title", `Week ${week.week}: ${week.phase}, from ${shortDay(week.startsOn)}`)
-            .children(String(week.week)),
-        ),
-      ),
-      h.div.class("row").children(
-        ...PHASES.map((phase) =>
-          h.span.key(phase).class(`badge ${phaseClass(phase)}`).children(phase),
-        ),
-      ),
-      h.p.class("muted").children(
-        `Baseline ${cycle.settings.baselineGrade}, ${cycle.settings.sessionsPerWeek} sessions a week.`,
-      ),
-    ),
-    plan.status === "Active" &&
-      h.div.class("card stack").children(
-        h.h2("Next cycle"),
-        h.p.class("muted").children(
-          `Starts ${shortDay(cycle.endsOn)}. Sent a new max? Raise the baseline and the next cycle's grades follow.`,
-        ),
-        h.div.class("row").children(
-          h.select
-            .attr("aria-label", "Next baseline grade")
-            .value(nextBaseline)
-            .on("change", ({ value }) => AppMessage.SelectedNextBaseline({ grade: value as Grade }))
-            .children(...GRADES.map((g) => h.option.key(g).attr("value", g).children(g))),
-          Button(h, {
-            props: { disabled: nextBaseline === plan.next.baselineGrade },
-            onPress: AppMessage.ClickedSaveNextBaseline(),
-          }).class("primary").children("Save"),
-        ),
-        Button(h, { onPress: AppMessage.ClickedStopPlan() }).class("link danger").children("Stop the plan"),
-      ),
-    plan.status === "Stopped" &&
-      h.div.class("card stack").children(
-        h.h2("Training plan stopped"),
-        h.p.class("muted").children("Restart to begin a new cycle today with your next cycle settings."),
-        Button(h, { onPress: AppMessage.ClickedRestartPlan() }).class("primary").children("Restart plan"),
-      ),
-  )
-}
-
 const progressView = (h: H, dashboard: Dashboard, model: AppModel) => {
   const weeks = dashboard.weeks.slice(-12)
   if (weeks.length === 0) {
@@ -315,7 +253,6 @@ export const App = Html.component({
     session: null,
     confirming: null,
     started: 0,
-    nextBaseline: null,
     notice: null,
     error: null,
   }),
@@ -375,45 +312,7 @@ export const App = Html.component({
     FinishedSession: ($) =>
       $.evolve({ session: null, tab: "Progress", confirming: null, notice: "Session saved.", error: null })
         .run(navigate("Progress")),
-    SelectedNextBaseline: ($, { grade }) => $.evolve({ nextBaseline: grade }),
-    ClickedSaveNextBaseline: ($) =>
-      $.model.nextBaseline === null
-        ? $.model
-        : $.run(
-            ClimbingUI.AdjustNextCycle.make({
-              input: { climberId: $.props.climberId, baselineGrade: $.model.nextBaseline },
-            }).pipe(
-              Command.match({
-                onSuccess: () => AppMessage.SucceededPlanChange({ notice: "Next cycle updated." }),
-                onFailure: failed,
-              }),
-            ),
-          ),
-    ClickedStopPlan: ($) =>
-      $.run(
-        ClimbingUI.StopTrainingPlan.make({ input: { climberId: $.props.climberId } }).pipe(
-          Command.match({
-            onSuccess: () => AppMessage.SucceededPlanChange({ notice: "Plan stopped." }),
-            onFailure: failed,
-          }),
-        ),
-      ),
-    ClickedRestartPlan: ($) => {
-      const snapshot = Option.getOrNull(AsyncResult.value($.queries.dashboard))
-      const plan = snapshot && Option.getOrNull(snapshot.state)?.plan
-      if (plan?.status !== "Stopped") return $.model
-      return $.evolve({ notice: null, error: null }).run(
-        ClimbingUI.StartTrainingPlan.make({
-          input: { climberId: $.props.climberId, startsOn: dayOf($.props.today), ...plan.next },
-        }).pipe(
-          Command.match({
-            onSuccess: () => AppMessage.SucceededPlanChange({ notice: "Plan restarted." }),
-            onFailure: failed,
-          }),
-        ),
-      )
-    },
-    SucceededPlanChange: ($, { notice }) => $.evolve({ notice, nextBaseline: null }),
+    SucceededPlanChange: ($, { notice }) => $.evolve({ notice, error: null }),
     FailedCommand: ($, { reason }) => $.evolve({ error: reason }),
   },
   view: (h, model) => {
@@ -441,7 +340,11 @@ export const App = Html.component({
           case "Log":
             return logView(h, model, h.props.seed)
           case "Plan":
-            return planView(h, dashboard, model, h.props.today)
+            return Plan(h, {
+              key: `${dashboard.plan.current.number}`,
+              props: { climberId: h.props.climberId, today: h.props.today, plan: dashboard.plan },
+              onEmit: { Changed: ({ notice }) => AppMessage.SucceededPlanChange({ notice }) },
+            })
           case "Progress":
             return progressView(h, dashboard, model)
         }

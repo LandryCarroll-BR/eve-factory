@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect"
 import { ClimberApi } from "../src/ClimberApi.api.ts"
 import { Climbing } from "../src/Climbing.model.ts"
 import { ClimbSession } from "../src/ClimbSession/ClimbSession.aggregate.ts"
-import { cycleWeeks } from "../src/Training/Periodization.ts"
+import { cycleWeeks, revisedWeeks } from "../src/Training/Periodization.ts"
 import { TrainingPlan } from "../src/Training/TrainingPlan.aggregate.ts"
 
 /**
@@ -13,7 +13,7 @@ import { TrainingPlan } from "../src/Training/TrainingPlan.aggregate.ts"
  * from the settings). It is pure, so the prover takes its result as any value
  * the schema allows.
  */
-const opaque = [cycleWeeks]
+const opaque = [cycleWeeks, revisedWeeks]
 
 it.effect("a climb session keeps its rules", () =>
   Verify.aggregate(ClimbSession, { lock: "./Climbing.lock.json" }).pipe(Effect.provide(NodeServices.layer)),
@@ -23,8 +23,10 @@ it.effect("a training plan keeps its rules", () =>
   Verify.aggregate(TrainingPlan, {
     opaque,
     depth: 2,
+    // Every pair of the five commands: more than the default budget.
+    budget: 400_000,
     lock: "./Climbing.lock.json",
-    require: { proved: ["CycleLengthInRange", "CyclesOnlyMoveForward"] },
+    require: { proved: ["CycleLengthInRange", "CycleEndsWhenItsWeeksDo", "CyclesOnlyMoveForward"] },
   }).pipe(Effect.provide(NodeServices.layer)),
   300_000,
 )
@@ -45,7 +47,13 @@ it.effect(
       // follows only delays the code writes (`after`). The stories cover the rollover;
       // StartsTooEarly keeps every scheduled end in the future.
       allow: { skipped: ["CycleRollover"] },
-      require: { proved: ["TrainingPlan.CycleLengthInRange", "TrainingPlan.CyclesOnlyMoveForward"] },
+      require: {
+        proved: [
+          "TrainingPlan.CycleLengthInRange",
+          "TrainingPlan.CycleEndsWhenItsWeeksDo",
+          "TrainingPlan.CyclesOnlyMoveForward",
+        ],
+      },
     }).pipe(Effect.provide(NodeServices.layer)),
   300_000,
 )

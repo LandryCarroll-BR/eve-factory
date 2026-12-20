@@ -67,6 +67,15 @@ export const IsoDate = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$
   ),
 )
 
+/** The last day a plan may run to: the end of `IsoDate`'s range. */
+export const LAST_DAY: Day = dayOf("2099-12-31")
+
+/** The latest day a cycle may start, so the longest cycle still ends by {@link LAST_DAY}. */
+export const LATEST_START: Day = LAST_DAY - 7 * MAX_CYCLE_WEEKS
+
+/** A day a plan's cycle may start on: early enough that it ends within `IsoDate`'s range. */
+export const StartDate = IsoDate.check(Schema.isLessThanOrEqualTo(LATEST_START))
+
 /** What a cycle is generated from. The baseline is the hardest grade the climber sends reliably now. */
 export const CycleSettings = Schema.Struct({
   baselineGrade: GradeSchema,
@@ -206,6 +215,44 @@ export const generateCycle = (number: number, startsOn: Day, settings: CycleSett
   settings,
   weeks: cycleWeeks(startsOn, settings),
 })
+
+/**
+ * The index (0-based) of the week holding `day` in a cycle starting on
+ * `startsOn`: negative before the cycle starts. The weeks before it are done.
+ */
+export const weekIndexOn = (startsOn: Day, day: Day): number => Math.floor((day - startsOn) / 7)
+
+/**
+ * The first week (1-based) whose phase a revision may change, when the phases
+ * of the weeks before `done` (the current week's index) must stay as they were;
+ * or `null` when the new lengths keep them. Week `i`'s phase is how many phase
+ * boundaries lie at or before it, so the done weeks keep their phases exactly
+ * when every boundary, capped at `done`, is unchanged.
+ */
+export const pastWeeksChanged = (before: PhaseWeeks, after: PhaseWeeks, done: number): number | null => {
+  const cap = (n: number) => Math.min(n, done)
+  const keeps =
+    cap(before.capacity) === cap(after.capacity) &&
+    cap(before.capacity + before.strength) === cap(after.capacity + after.strength) &&
+    cap(before.capacity + before.strength + before.power) === cap(after.capacity + after.strength + after.power)
+  return keeps ? null : Math.max(done, 0) + 1
+}
+
+/**
+ * The weeks of a revised cycle: the new layout from `startsOn`, except that
+ * each week before `done` keeps the workouts it was planned with, so sessions
+ * logged against them still name what was planned.
+ */
+export const revisedWeeks = (
+  before: Cycle,
+  startsOn: Day,
+  settings: CycleSettings,
+  done: number,
+): ReadonlyArray<Week> =>
+  cycleWeeks(startsOn, settings).map((week, i) => {
+    const kept = i < done ? before.weeks[i] : undefined
+    return kept === undefined ? week : { ...week, workouts: kept.workouts }
+  })
 
 /** The week of `cycle` that `day` falls in, if any. */
 export const weekOn = (cycle: Cycle, day: Day): Week | undefined =>

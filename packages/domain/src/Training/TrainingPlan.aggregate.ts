@@ -7,22 +7,30 @@ import { CurrentActor } from "../CurrentActor.context.ts"
 import { allows } from "../mayActFor.ts"
 import { NotYours } from "../NotYours.rejection.ts"
 import { AdjustNextCycle, NextCycleAdjusted } from "./AdjustNextCycle.command.ts"
+import { ChangesPastWeeks } from "./ChangesPastWeeks.rejection.ts"
 import { CycleLengthOutOfRange } from "./CycleLengthOutOfRange.rejection.ts"
 import { CyclePlanned } from "./CyclePlanned.event.ts"
 import { CycleEnded, EndCycle } from "./EndCycle.command.ts"
+import { EndsInThePast } from "./EndsInThePast.rejection.ts"
 import { NoActivePlan } from "./NoActivePlan.rejection.ts"
 import {
   Cycle,
+  cycleEnd,
   CycleSettings,
   dayAt,
   DEFAULT_WEEKS,
   generateCycle,
+  LATEST_START,
   MAX_CYCLE_WEEKS,
   MAX_DAYS_BACK,
   MIN_CYCLE_WEEKS,
+  pastWeeksChanged,
   type PhaseWeeks,
+  revisedWeeks,
   totalWeeks,
+  weekIndexOn,
 } from "./Periodization.ts"
+import { CycleRevised, ReviseCurrentCycle } from "./ReviseCurrentCycle.command.ts"
 import { PlanAlreadyActive, StartTrainingPlan } from "./StartTrainingPlan.command.ts"
 import { StartsTooEarly } from "./StartsTooEarly.rejection.ts"
 import { StopTrainingPlan, TrainingPlanStopped } from "./StopTrainingPlan.command.ts"
@@ -72,12 +80,15 @@ export class TrainingPlan extends Domain.Aggregate("TrainingPlan", {
     /** The current cycle, and the one planned next, each last 3-4 months. */
     CycleLengthInRange: (s) =>
       s._tag !== "Active" || (inRange(s.current.settings.weeks) && inRange(s.next.weeks)),
+    /** The current cycle ends the day after its last week, so its rollover matches its weeks. */
+    CycleEndsWhenItsWeeksDo: (s) =>
+      s._tag !== "Active" || s.current.endsOn === cycleEnd(s.current.startsOn, s.current.settings.weeks),
   },
   transitions: {
     /** Cycle numbers never repeat or go back, even when a stopped plan starts again. */
     CyclesOnlyMoveForward: ({ before, after }) => cycleNumber(after) >= cycleNumber(before),
   },
-  commands: [StartTrainingPlan, AdjustNextCycle, StopTrainingPlan, EndCycle],
+  commands: [StartTrainingPlan, AdjustNextCycle, ReviseCurrentCycle, StopTrainingPlan, EndCycle],
   keyOf: (command) => command.climberId,
   decide: {
     StartTrainingPlan: Effect.fn(function* (s, cmd) {
@@ -114,25 +125,59 @@ export class TrainingPlan extends Domain.Aggregate("TrainingPlan", {
       return [new NextCycleAdjusted({ settings })]
     }),
 
+    ReviseCurrentCycle: Effect.fn(function* (s, cmd) {
+      yield* mayPlanFor(cmd.climberId)
+      if (s._tag !== "Active") return yield* new NoActivePlan()
+      const settings = { baselineGrade: cmd.baselineGrade, sessionsPerWeek: cmd.sessionsPerWeek, weeks: cmd.weeks }
+      const tooLong = lengthProblem(settings.weeks)
+      if (tooLong) return yield* tooLong
+      const endsOn = cycleEnd(cmd.startsOn, settings.weeks)
+      const today = dayAt(yield* Clock.currentTimeMillis)
+      if (endsOn <= today) return yield* new EndsInThePast({ endsOn })
+      const done = weekIndexOn(cmd.startsOn, today)
+      const firstEditableWeek = pastWeeksChanged(s.current.settings.weeks, settings.weeks, done)
+      if (firstEditableWeek !== null) return yield* new ChangesPastWeeks({ firstEditableWeek })
+      // The new settings carry into the cycles after this one.
+      return [
+        new CycleRevised({
+          climberId: cmd.climberId,
+          cycle: {
+            number: s.current.number,
+            startsOn: cmd.startsOn,
+            endsOn,
+            settings,
+            weeks: revisedWeeks(s.current, cmd.startsOn, settings, done),
+          },
+          next: settings,
+        }),
+      ]
+    }),
+
     StopTrainingPlan: Effect.fn(function* (s, cmd) {
       yield* mayPlanFor(cmd.climberId)
       return s._tag === "Active" ? [new TrainingPlanStopped()] : []
     }),
 
     EndCycle: (s, cmd) =>
-      s._tag === "Active" && s.current.number === cmd.cycleNumber
-        ? [
+      s._tag !== "Active" ||
+      s.current.number !== cmd.cycleNumber ||
+      (cmd.endsOn !== undefined && cmd.endsOn !== s.current.endsOn)
+        ? []
+        : s.current.endsOn > LATEST_START
+        // The next cycle would run past the last day a plan can hold.
+        ? [new CycleEnded({ cycleNumber: cmd.cycleNumber }), new TrainingPlanStopped()]
+        : [
             new CycleEnded({ cycleNumber: cmd.cycleNumber }),
             new CyclePlanned({
               climberId: cmd.climberId,
               cycle: generateCycle(cmd.cycleNumber + 1, s.current.endsOn, s.next),
             }),
-          ]
-        : [],
+          ],
   },
   evolve: {
     CyclePlanned: (_, e) => ({ _tag: "Active" as const, current: e.cycle, next: e.cycle.settings }),
     NextCycleAdjusted: (s, e) => (s._tag === "Active" ? { ...s, next: e.settings } : s),
+    CycleRevised: (s, e) => (s._tag === "Active" ? { ...s, current: e.cycle, next: e.next } : s),
     TrainingPlanStopped: (s) =>
       s._tag === "Active" ? { _tag: "Stopped" as const, lastCycle: s.current.number } : s,
     // The CyclePlanned recorded with it replaces the current cycle.
