@@ -1,11 +1,14 @@
 import { ClimberId } from "@climb/domain/Climber/Climber.id"
 import { GRADES, Grade } from "@climb/domain/Grade"
-import { DEFAULT_WEEKS, dayOf, totalWeeks } from "@climb/domain/Training/Periodization"
+import { DEFAULT_WEEKS, dayOf, PHASES, phasesOf, totalWeeks } from "@climb/domain/Training/Periodization"
 import * as Schema from "effect/Schema"
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { Button, Input } from "effect/ui/kit"
 import { ClimbingUI } from "./Climbing.ts"
-import { describeFailure } from "./format.ts"
+import { describeFailure, phaseClass } from "./format.ts"
+
+const cyclePhases = phasesOf(DEFAULT_WEEKS)
 
 export const SetupMessage = UiSchema.TaggedEnum({
   SelectedBaseline: { grade: Grade },
@@ -57,11 +60,19 @@ export const Setup = Html.component({
     FailedStartPlan: ($, { reason }) => $.evolve({ busy: false, error: reason }),
   },
   view: (h, model) =>
-    h.form.class("card stack").attr("aria-label", "Start a training plan").on("submit", SetupMessage.SubmittedSetup()).children(
-      h.h2("Start a training plan"),
-      h.p.class("muted").children(
-        `Each ${totalWeeks(DEFAULT_WEEKS)}-week cycle runs ${DEFAULT_WEEKS.capacity} weeks of capacity, `,
-        `${DEFAULT_WEEKS.strength} of strength, ${DEFAULT_WEEKS.power} of power and a deload week, then repeats.`,
+    h.form.class("card stack setup").attr("aria-label", "Start a training plan").on("submit", SetupMessage.SubmittedSetup()).children(
+      h.div.class("banner stack").children(
+        h.h2("Start a training plan"),
+        h.p.class("muted").children(`Your ${totalWeeks(DEFAULT_WEEKS)}-week cycle repeats after a deload week.`),
+      ),
+      h.div.class("phases").children(
+        ...PHASES.map((phase) => {
+          const weeks = cyclePhases.filter((entry) => entry === phase).length
+          return h.div.key(phase).class(phaseClass(phase)).style({ flexGrow: String(weeks) }).children(
+            h.strong(phase),
+            h.span.class("muted").children(`${weeks} ${weeks === 1 ? "week" : "weeks"}`),
+          )
+        }),
       ),
       h.label.children(
         "Hardest grade you send reliably",
@@ -79,12 +90,12 @@ export const Setup = Html.component({
       ),
       h.label.children(
         "Start on",
-        h.input
-          .attr("type", "date")
-          .value(model.startsOn)
-          .on("input", ({ value }) => SetupMessage.UpdatedStartsOn({ startsOn: value })),
+        Input(h, {
+          props: { value: model.startsOn },
+          onUpdate: ({ value }) => SetupMessage.UpdatedStartsOn({ startsOn: value }),
+        }).attr("type", "date").attr("required", ""),
       ),
-      h.button.class("primary").attr("type", "submit").disabled(model.busy).children("Start plan"),
+      Button(h, { props: { type: "submit", disabled: model.busy } }).class("primary").children(model.busy ? "Starting…" : "Start plan"),
       model.error !== null && h.p.attr("role", "alert").children(model.error),
     ),
 })

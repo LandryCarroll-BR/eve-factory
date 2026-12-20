@@ -4,6 +4,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as Schema from "effect/Schema"
 import { Command, Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { Button } from "effect/ui/kit"
 
 /** The longest feedback the server takes, in characters. */
 export const MAX_FEEDBACK_LENGTH = 2000
@@ -97,7 +98,7 @@ export const Feedback = Html.component({
               h.a.attr("href", model.filed.url).attr("target", "_blank").attr("rel", "noopener").children(`#${model.filed.number}`),
               ".",
             ),
-        h.button.class("link").on("click", FeedbackMessage.ClickedOpen()).children("Send feedback"),
+        Button(h, { onPress: FeedbackMessage.ClickedOpen() }).class("link").children("Send feedback"),
       )
     }
     const sending = h.isRunning(SendFeedback)
@@ -113,8 +114,8 @@ export const Feedback = Html.component({
       h.p.class("muted").children("This becomes a public GitHub issue that the factory works on."),
       model.error !== null && h.p.attr("role", "alert").children(model.error),
       h.div.class("row").children(
-        h.button.class("primary").attr("type", "submit").disabled(sending).children(sending ? "Sending…" : "Send"),
-        h.button.attr("type", "button").on("click", FeedbackMessage.ClickedCancel()).children("Cancel"),
+        Button(h, { props: { type: "submit", disabled: sending } }).class("primary").children(sending ? "Sending…" : "Send"),
+        Button(h, { onPress: FeedbackMessage.ClickedCancel() }).children("Cancel"),
       ),
     )
   },
