@@ -11,6 +11,8 @@ import { SignedIn } from "@climb/domain/SignedIn.middleware"
 import { it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
+import * as HttpClient from "effect/http/HttpClient"
+import * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as Layer from "effect/Layer"
 import { Component, Router } from "effect/ui"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
@@ -75,56 +77,87 @@ for (const [url, tab, content] of [
   })
 }
 
-it.live("pushes one entry per section change and follows Back and Forward", () => {
+it.live("keeps content and feedback aligned across tab clicks, Back and Forward", () => {
   const history = Router.memoryHistory()
+  const sent: Array<unknown> = []
+  const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    sent.push(await new Request(input, init).json())
+    return Response.json({ number: 42, url: "https://github.com/x/y/issues/42" }, { status: 201 })
+  }) as typeof globalThis.fetch
+  const feedbackClient = Layer.effect(
+    HttpClient.HttpClient,
+    Effect.map(HttpClient.HttpClient, HttpClient.mapRequest(HttpClientRequest.prependUrl("http://climb.test"))),
+  ).pipe(Layer.provide(FetchHttpClient.layer), Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetch)))
   return Effect.gen(function* () {
-    const { click, section } = yield* mountApp()
+    const client = yield* ClimberApi.Client
+    yield* client.StartTrainingPlan({ climberId, startsOn: dayAt(Date.now()), baselineGrade: "V4", sessionsPerWeek: 3 })
+    const { play, click, section } = yield* mountApp()
+    const check = (tab: string, content: RegExp) => Effect.gen(function* () {
+      yield* section(tab)
+      yield* play.expect(HtmlLocator.role("main")).toHaveText(content)
+      yield* play.expect(HtmlLocator.role("alert")).toHaveCount(0)
+      yield* click("Send feedback")
+      yield* play.type(HtmlLocator.label("What would make Climb Log better?"), "Test note")
+      yield* click("Send")
+      yield* play.expect(HtmlLocator.role("status")).toHaveText(/Filed as #42/)
+      expect(sent.shift()).toEqual({ text: "Test note", tab })
+      // Leave an error visible to check the next navigation clears it.
+      yield* click("Send feedback")
+      yield* click("Send")
+      yield* play.expect(HtmlLocator.role("alert")).toHaveText("Write something first.")
+    })
+    yield* check("Today", /Start an unplanned session/)
     yield* click("Plan")
-    yield* section("Plan")
+    yield* check("Plan", /Next cycle/)
     yield* click("Plan")
     yield* click("Progress")
-    yield* section("Progress")
+    yield* check("Progress", /Finish a session to see/)
     yield* click("Today")
-    yield* section("Today")
+    yield* check("Today", /Start an unplanned session/)
     expect(history.entries()).toEqual(["/", "/plan", "/progress", "/"])
     history.go(-1)
-    yield* section("Progress")
+    yield* check("Progress", /Finish a session to see/)
     history.go(-1)
-    yield* section("Plan")
+    yield* check("Plan", /Next cycle/)
     history.go(1)
-    yield* section("Progress")
-  }).pipe(Effect.scoped, Effect.provide(appLayers(history)))
+    yield* check("Progress", /Finish a session to see/)
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(Client, TestHost.layer(), feedbackClient, router(history))))
 })
 
-it.live("refreshing Log shows the underlying section and leaves the session resumable from Today", () => {
-  const history = Router.memoryHistory("/plan")
-  return Effect.gen(function* () {
-    yield* Effect.gen(function* () {
-      const { click, section } = yield* mountApp()
-      yield* click("Just log a session")
-      yield* section("Log")
-      yield* click("Today")
-      yield* section("Today")
-      history.go(-1)
-      yield* section("Plan")
-    }).pipe(Effect.scoped, Effect.provide(router(history)))
+for (const afterBack of [false, true]) {
+  it.live(`refreshing ${afterBack ? "after Back from Today" : "directly from Log"} restores Plan and allows Resume`, () => {
+    const history = Router.memoryHistory("/plan")
+    return Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const { click, section } = yield* mountApp()
+        yield* click("Just log a session")
+        yield* section("Log")
+        if (afterBack) {
+          yield* click("Today")
+          yield* section("Today")
+          history.go(-1)
+          yield* section("Plan")
+        }
+        expect(history.current().url).toBe("/plan")
+      }).pipe(Effect.scoped, Effect.provide(router(history)))
 
-    // A fresh router reads the same Plan entry, including any saved model.
-    yield* Effect.gen(function* () {
-      const { play, click, section } = yield* mountApp()
-      yield* section("Plan")
-      yield* play.expect(HtmlLocator.role("button", { name: "Log" })).toHaveCount(0)
-      yield* click("Today")
-      yield* click("Resume")
-      yield* section("Log")
-      yield* click("Delete session")
-      history.go(-1)
-      yield* section("Plan")
-      yield* click("Log")
-      yield* play.expect(HtmlLocator.role("button", { name: "Confirm delete" })).toHaveCount(0)
-    }).pipe(Effect.scoped, Effect.provide(router(history)))
-  }).pipe(Effect.provide(testLayers))
-})
+      // A fresh router reads the same Plan entry, including any saved model.
+      yield* Effect.gen(function* () {
+        const { play, click, section } = yield* mountApp()
+        yield* section("Plan")
+        yield* play.expect(HtmlLocator.role("button", { name: "Log" })).toHaveCount(0)
+        yield* click("Today")
+        yield* click("Resume")
+        yield* section("Log")
+        yield* click("Delete session")
+        history.go(-1)
+        yield* section("Plan")
+        yield* click("Log")
+        yield* play.expect(HtmlLocator.role("button", { name: "Confirm delete" })).toHaveCount(0)
+      }).pipe(Effect.scoped, Effect.provide(router(history)))
+    }).pipe(Effect.provide(testLayers))
+  })
+}
 
 for (const finish of [true, false]) {
   it.live(`keeps Log temporary and routes after ${finish ? "finish" : "delete"}`, () => {

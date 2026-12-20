@@ -435,7 +435,7 @@ export const App = Html.component({
         model.error !== null && h.p.attr("role", "alert").children(model.error),
         content,
         model.tab === "Log" && model.session !== null && deleteSession(h, model, model.session),
-        Feedback(h, { props: { tab: model.tab } }),
+        Feedback(h, { key: model.tab, props: { tab: model.tab } }),
       ),
       h.nav.class("tabs").attr("aria-label", "Sections").children(
         ...tabs.map((tab) =>
