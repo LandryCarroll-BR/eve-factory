@@ -22,7 +22,7 @@ export default defineDynamic(() => {
       "The deployed Climb Log app, read-only: a climber's dashboard (training plan, open and recent sessions, weekly progress) and one logged session's detail. Use it to check the deployed app after a change. The app's one climber is `me`.",
     // Required for an authenticated dynamic connection: stable and not secret.
     instanceKey: new URL(url).host,
-    auth: { principalType: "app", getToken: () => ({ token }) },
+    auth: { principalType: "app", getToken: async () => ({ token }) },
     tools: { allow: READS },
     approval: ({ toolAnnotations }) => (toolAnnotations?.readOnlyHint === true ? "not-applicable" : "denied"),
   })

@@ -31,7 +31,8 @@
           "effect/ai"
         ],
         "allowedExperimentalApis": [
-          "effect/ui"
+          "effect/ui",
+          "effect/ai"
         ]
       }
     ],
