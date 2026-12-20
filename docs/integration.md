@@ -9,11 +9,16 @@ Not wired yet. This records what's decided and the facts behind it.
 - **Model:** `openai("gpt-6.3-astra")` from `eve/models/openai`. It calls OpenAI directly with `OPENAI_API_KEY`, with no Vercel AI Gateway.
   - We rejected the Gateway with BYOK: it needs a prepaid Gateway credit balance, and failed BYOK calls fall back to Vercel's keys, billed to those credits.
   - Source: `node_modules/eve/docs/reference/_parts/typescript-api/provider-models.md`.
-- **Infra is on Cloudflare, deployed by Alchemy,** using the `default` Alchemy profile (Cloudflare OAuth). State is still local (`.alchemy/`).
+- **Infra is on Cloudflare, deployed by Alchemy,** using the `default` Alchemy profile (Cloudflare OAuth).
 - **Deployed (2026-12-18):** stage `prod`, with `bun run deploy`, which runs `alchemy deploy --stage prod --env-file .env.local`.
   - App: https://eve-factory-climbingapp-prod-dr355xe65jjtduy2.carroll-landry.workers.dev. It serves the UI and forwards `/api` to the Climbing Worker.
   - Api: https://eve-factory-climbingworker-prod-vl6bozqd2fnxwemf.carroll-landry.workers.dev.
-  - Its state is only in `.alchemy/state/eve-factory/prod/` on this machine. Move it to `Cloudflare.state()` before anything else deploys.
+
+## Decided: shared Alchemy state (2026-12-19)
+
+- **Stage `prod` keeps its state on Cloudflare,** in `Cloudflare.state()` with the account pinned. Every other stage, including `alchemy dev` and the factory's `verify` plan, stays in local state in `.alchemy/`. `alchemy.run.ts` picks the store from the `Stage`.
+- **The store is the account's shared `alchemy-state-store` Worker,** upgraded in place from v8 to v9 with `alchemy state bootstrap`. Other projects in the account that use it need an Alchemy version that speaks v9.
+- **How it moved:** `alchemy state migrate` moves stages only into AWS stores. So the six `eve-factory/prod` records and the stack output were copied from the local store with `Alchemist.State.store` (`list`, `get`, `set`, `setOutput`), then `alchemy plan --stage prod` showed no changes. The local copy in `.alchemy/state/eve-factory/prod/` is stale now. Don't deploy from it.
 
 ## Decided: the first app, Climb Log (2026-12-18)
 
@@ -61,7 +66,6 @@ Vercel: EVE agent ──(agent/tools/*.ts, HTTPS + bearer token)──▶ Cloudf
 ## Watch out for
 
 - **Self-hosting fallback:** if Vercel hosting ever becomes a problem, run `eve build` then `eve start` as a plain Node server. It needs Postgres for the Workflow world and a reverse proxy. Alchemy can deploy it as a container (Fly, Railway or Docker). See [self-hosting](https://eve.dev/docs/guides/deployment/self-hosting).
-- **Shared state:** before CI or a second machine deploys the stack, move Alchemy state off local disk to `Cloudflare.state()`.
 
 ## Sources
 
