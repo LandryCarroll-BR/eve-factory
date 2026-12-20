@@ -3,10 +3,20 @@ import * as DomainCloudflare from "@alchemy.run/domain/Cloudflare"
 import { ClimberApi } from "@climb/domain/ClimberApi.api"
 import { Climbing, ClimbingHandlers } from "@climb/domain/Climbing.model"
 import * as Effect from "effect/Effect"
+import * as HttpRouter from "effect/http/HttpRouter"
 import { HttpServerRequest } from "effect/http/HttpServerRequest"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as Layer from "effect/Layer"
-import { Passphrase, PassphraseLive, SessionKey, SessionKeyLive, SignedInLive, sessionRoute } from "./Session.ts"
+import { ClimbingMcp } from "./ClimbingMcp.ts"
+import {
+  AgentTokenLive,
+  Passphrase,
+  PassphraseLive,
+  SessionKey,
+  SessionKeyLive,
+  SignedInLive,
+  sessionRoute,
+} from "./Session.ts"
 
 /**
  * Everything the Worker serves: the SignedIn middleware and the Climbing model
@@ -14,7 +24,7 @@ import { Passphrase, PassphraseLive, SessionKey, SessionKeyLive, SignedInLive, s
  * `Domain.InMemory` and nothing else changes.
  */
 const ClimbingLive = SignedInLive.pipe(
-  Layer.provideMerge(Layer.merge(SessionKeyLive, PassphraseLive)),
+  Layer.provideMerge(Layer.mergeAll(SessionKeyLive, PassphraseLive, AgentTokenLive)),
   Layer.provideMerge(Climbing.layer(ClimbingHandlers)),
   Layer.provide(DomainCloudflare.layerDurableObjects()),
 )
@@ -26,6 +36,8 @@ export default class ClimbingWorker extends Cloudflare.Worker<ClimbingWorker>()(
     const api = yield* ClimberApi
     const sessionKey = yield* SessionKey
     const passphrase = yield* Passphrase
+    // The Api's reads over MCP, for the software factory (ClimbingMcp.ts).
+    const mcp = yield* HttpRouter.toHttpEffect(ClimbingMcp).pipe(Effect.orDie)
     return {
       // The app reaches /api through its own Worker, on its own origin, so the
       // session cookie needs no cross-origin allowances.
@@ -39,6 +51,7 @@ export default class ClimbingWorker extends Cloudflare.Worker<ClimbingWorker>()(
           )
         }
         if (path.startsWith("/api")) return yield* api.fetch
+        if (path === "/mcp") return yield* mcp
         return HttpServerResponse.text("Not Found", { status: 404 })
       }),
     }

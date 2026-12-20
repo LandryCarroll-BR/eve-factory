@@ -12,7 +12,7 @@ import * as Layer from "effect/Layer"
 import * as Redacted from "effect/Redacted"
 import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
-import { SessionKey, SignedInLive, signSession } from "../src/Session.ts"
+import { AgentToken, SessionKey, SignedInLive, signSession } from "../src/Session.ts"
 
 /** A fixed key in place of the deployed stage's random one. */
 const SessionKeyTest = Layer.succeed(SessionKey, Effect.succeed(Redacted.make("a-test-session-key-a-test-session-key")))
@@ -21,6 +21,7 @@ const SessionKeyTest = Layer.succeed(SessionKey, Effect.succeed(Redacted.make("a
 const World = SignedInLive.pipe(
   Layer.provideMerge(Climbing.layer(ClimbingHandlers).pipe(Layer.provide(Domain.InMemory))),
   Layer.provideMerge(SessionKeyTest),
+  Layer.provideMerge(Layer.succeed(AgentToken, Redacted.make("an-agent-token-an-agent-token-an-agent-token"))),
 )
 
 /** An Api client whose calls carry a session signed for `actor`. */

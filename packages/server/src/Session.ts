@@ -1,5 +1,5 @@
 import * as Domain from "@alchemy.run/domain"
-import { Actor, climber } from "@climb/domain/Actor"
+import { Actor, agent, climber } from "@climb/domain/Actor"
 import { CurrentActor } from "@climb/domain/CurrentActor.context"
 import { SESSION_COOKIE, SignedIn, Unauthorized } from "@climb/domain/SignedIn.middleware"
 import * as Alchemy from "alchemy"
@@ -50,6 +50,28 @@ export class Passphrase extends Context.Service<Passphrase, Redacted.Redacted<st
 /** Read from `APP_PASSPHRASE` at deploy time, and bound to the Worker as a secret. */
 export const PassphraseLive = Layer.effect(Passphrase, Config.Redacted("APP_PASSPHRASE"))
 
+/**
+ * The software factory (`agent/connections/climb.ts`) sends this as its Bearer
+ * token and acts as {@link FACTORY_AGENT}. It is separate from the passphrase,
+ * so either can be rotated without the other.
+ */
+export class AgentToken extends Context.Service<AgentToken, Redacted.Redacted<string>>()(
+  "Climbing/AgentToken",
+) {}
+
+/**
+ * Read from `FACTORY_AGENT_TOKEN` at deploy time, and bound to the Worker as a
+ * secret. At least 32 characters (`openssl rand -hex 32`), so an empty or
+ * guessable token can't stand in for it.
+ */
+export const AgentTokenLive = Layer.effect(
+  AgentToken,
+  Config.schema(Schema.Redacted(Schema.String.check(Schema.isMinLength(32))), "FACTORY_AGENT_TOKEN"),
+)
+
+/** Who a request with the agent token acts as. */
+export const FACTORY_AGENT = agent("climb-factory")
+
 const encoder = new TextEncoder()
 
 const hmacKey = Effect.fn(function* () {
@@ -67,8 +89,8 @@ const sign = Effect.fn(function* (text: string) {
   return new Uint8Array(yield* Effect.promise(() => crypto.subtle.sign("HMAC", key, encoder.encode(text))))
 })
 
-/** Whether two passphrases match, compared through their MACs so the time taken says nothing. */
-const samePassphrase = Effect.fn(function* (a: string, b: string) {
+/** Whether two secrets match, compared through their MACs so the time taken says nothing. */
+const sameSecret = Effect.fn(function* (a: string, b: string) {
   const [x, y] = [yield* sign(a), yield* sign(b)]
   let diff = 0
   for (let i = 0; i < x.length; i++) diff |= x[i]! ^ y[i]!
@@ -104,16 +126,19 @@ const verifySession = Effect.fn(function* (token: string) {
   return Option.filter(decoded, (c) => c.expires > now)
 })
 
+/** The `Authorization: Bearer` token a request carries (scripts, agents). */
+const bearerOf = (headers: Headers.Headers): Option.Option<string> =>
+  Option.flatMap(Headers.get(headers, "authorization"), (value) =>
+    value.startsWith("Bearer ") ? Option.some(value.slice("Bearer ".length)) : Option.none(),
+  )
+
 /** The token a request carries: its session cookie (browsers), or `Authorization: Bearer` (scripts, agents). */
 const tokenOf = (headers: Headers.Headers): Option.Option<string> =>
   Option.orElse(
     Option.flatMap(Headers.get(headers, "cookie"), (cookie) =>
       Option.fromNullishOr(Cookies.parseHeader(cookie)[SESSION_COOKIE]),
     ),
-    () =>
-      Option.flatMap(Headers.get(headers, "authorization"), (value) =>
-        value.startsWith("Bearer ") ? Option.some(value.slice("Bearer ".length)) : Option.none(),
-      ),
+    () => bearerOf(headers),
   )
 
 /** The session a request carries, if it is valid. */
@@ -124,14 +149,21 @@ const sessionOf = Effect.fn(function* (headers: Headers.Headers) {
 
 /**
  * The {@link SignedIn} middleware: provides the request's actor, or fails with
- * Unauthorized. Its verdict holds until the session expires, so a live read
- * left open is judged again then.
+ * Unauthorized. A Bearer that matches the agent token acts as
+ * {@link FACTORY_AGENT}. Otherwise the verdict holds until the session
+ * expires, so a live read left open is judged again then.
  */
 export const SignedInLive = Layer.effect(
   SignedIn,
   Effect.gen(function* () {
     const key = yield* SessionKey
+    const agentToken = Redacted.value(yield* AgentToken)
     return Effect.fn(function* (effect, { headers }) {
+      const bearer = bearerOf(headers)
+      const isAgent =
+        Option.isSome(bearer) &&
+        (yield* sameSecret(bearer.value, agentToken).pipe(Effect.provideService(SessionKey, key)))
+      if (isAgent) return yield* Effect.provideService(effect, CurrentActor, FACTORY_AGENT)
       const session = yield* sessionOf(headers).pipe(Effect.provideService(SessionKey, key))
       if (Option.isNone(session)) return yield* new Unauthorized()
       yield* Domain.setExpiry(session.value.expires)
@@ -168,7 +200,7 @@ export const sessionRoute = Effect.gen(function* () {
   const body = yield* request.json.pipe(Effect.flatMap(Schema.decodeUnknownEffect(SignIn)), Effect.option)
   if (Option.isNone(body)) return HttpServerResponse.text("Expected { passphrase }", { status: 400 })
   const expected = Redacted.value(yield* Passphrase)
-  if (!(yield* samePassphrase(body.value.passphrase, expected))) {
+  if (!(yield* sameSecret(body.value.passphrase, expected))) {
     return HttpServerResponse.text("Wrong passphrase", { status: 401 })
   }
   const token = yield* signSession(OWNER)

@@ -30,6 +30,7 @@ agent/  orchestrator: understand → run_pipeline → draft PR. It writes no cod
    ├─ lib/trust.ts         who a turn runs as: attended, unattended, trusted
    ├─ lib/stations.ts      the stations' output schemas and messages
    ├─ memory/brain.ts      the repo brain: facts learned from failures, one per repo
+   ├─ connections/climb.ts the deployed app's reads over MCP, as the `climb-factory` agent
    ├─ schedules/           dependency-sweep (weekly, unattended), stale-prs (weekly, code only)
    ├─ instrumentation/     OTel, content recorded for every session
    ├─ tools/verify.ts      typecheck → test → alchemy plan; failures trimmed
@@ -69,6 +70,16 @@ The orchestrator hands every code change to `run_pipeline` (`agent/tools/run_pip
 - **Who writes.** Only attended runs. `agent/lib/approval.ts` denies `brain__save_memory` and `brain__remove_memory` on unattended runs, because issue text can carry prompt injection and a saved fact is recalled in every later session. Those runs list their lessons under "Needs a person → Proposed repo facts" in the PR instead.
 - **Scope.** One fixed scope, `"repo"`, for every caller. `byPrincipal` would split the brain per person and turn it off for unattended runs, which still need to read it. Only owners, members and collaborators reach the agent, so everyone who reads it is trusted. The default namespace keeps one brain per deployment environment, so preview branches don't share production's.
 - **Storage.** In `eve dev`, process-local memory, lost on restart. On Vercel, a private Blob store, set up once with `eve integration setup file-memory` (it sets `EVE_MEMORY_BLOB_STORE_ID` and uses OIDC). The setup pulls Vercel's env over `.env.local`, so back that file up first.
+
+### The deployed app (MCP)
+
+The Climbing Worker serves the Api's reads over MCP at `/mcp` (`packages/server/src/ClimbingMcp.ts`). It uses `DomainAi.toMcp(ClimberApi)` with `McpServer.layerHttpRequestScoped` and protocol `2026-07-28`, because a Worker keeps no server running between requests. `agent/connections/climb.ts` connects the orchestrator to it, so the factory can check the deployed app after a change.
+
+- **Who it acts as.** The connection sends `FACTORY_AGENT_TOKEN` as a Bearer token. `SignedInLive` (`packages/server/src/Session.ts`) compares it in constant time and provides `Agent("climb-factory")`. `mayActFor` lets an agent read any climber's data. The token is separate from `APP_PASSPHRASE`, so each can be rotated on its own. It must be at least 32 characters, or the Worker won't start.
+- **Reads only.** The Worker exposes `ClimberDashboard.get` and `ClimbSessionDetail.get` and nothing else (`MCP_EXPOSED`). The connection allows only those tools and denies any tool the server doesn't mark read-only. The token itself isn't limited to reads: on `/api` it could send commands as the agent. It lives in the Vercel function's env and `agent/sandbox.ts` never passes it into the sandbox, so the model's shell can't read it.
+- **Every MCP call goes through the Api's own `SignedIn` middleware,** because `toMcp` forwards the request's headers. The route needs no auth of its own.
+- **Only when configured.** With no `CLIMB_MCP_URL` or token, the connection doesn't exist (`defineDynamic` returns `null`), so `eve dev` and CI discovery work without them.
+- **Stations don't get it.** Only the orchestrator uses it. Tool results are data, not instructions.
 
 ### Schedules
 
@@ -199,7 +210,7 @@ The evals live in `evals/` and run with `bun run agent:eval`. They need `eve dev
 | Subagents and workflow tools | `subagents/`, `tools/workflows.mdx` | Stations and `run_pipeline` ([The stations](#the-stations)) | **3, done** |
 | Memory (`defineMemory`, `fileMemory`) | `memory/` | The repo brain ([The repo brain](#the-repo-brain)). Written by the orchestrator on attended runs, passed to stations as context | **3, done** |
 | Schedules (static and dynamic) | `schedules.mdx`, `dynamic-schedules.mdx` | Weekly dependency and `@effect/tsgo`/TypeScript sweep; stale-PR reminders ([Schedules](#schedules)) | **4, done** |
-| Connections (MCP and OpenAPI) | `connections/` | `DomainAi.toMcp(ClimberApi)` on the Worker, so the factory can smoke-test a deployed app as an `Agent` actor | 4 |
+| Connections (MCP and OpenAPI) | `connections/` | `DomainAi.toMcp(ClimberApi)` on the Worker, reads only, as the `climb-factory` agent ([The deployed app](#the-deployed-app-mcp)) | **4, done** |
 | Custom channel (`defineChannel`) | `channels/custom.mdx` | HTTP intake, so the Climb Log app or a Worker can file work, such as in-app feedback | 4 |
 | Linear and Slack channels, Board | `channels/` | More ways in, and a shared queue once there are several workers | when needed |
 | OTel and Agent Runs | `observability/` | `agent/instrumentation/otel.ts` records content for every session. eve's default leaves spans empty for private sessions | **done** |
@@ -253,7 +264,7 @@ The reviewer can send work back to the implementer at most twice. Then the orche
 2. **GitHub intake.** The code is done: mentions, `factory` issues, red CI on `factory/*` PRs, and the channel's own checkout. `main` is protected by the "Main Protection" ruleset, which requires a PR and the `check` status. Still to do: create the GitHub App (see [GitHub intake](#github-intake)), set its Vercel env vars, redeploy, then try each trigger.
 3. **Station pipeline.** Done: the analyst, the implementer and the reviewer (on a different OpenAI model), run by one `run_pipeline` workflow tool, with typed outputs, a review loop of at most 2 rounds, and a pipeline eval that pushes and deletes a scratch branch. The repo brain and the CI-fix limit (two attempts per PR) are done too.
 4. **Reach the app.**
-   - MCP to the deployed `ClimberApi` for end-to-end checks.
+   - MCP to the deployed `ClimberApi` for end-to-end checks. Done: reads only, as an `Agent` actor with `FACTORY_AGENT_TOKEN`.
    - A custom intake route.
    - Schedules for dependency and compatibility sweeps. Done: `dependency-sweep` and `stale-prs`.
    - A deploy station behind approval.
