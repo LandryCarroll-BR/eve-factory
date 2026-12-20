@@ -1,12 +1,14 @@
 import type { GitHubComment } from "eve/channels/github"
 import type { SessionAuthContext } from "eve/context"
+import { isScheduleAuth } from "eve/schedules"
 
 // Who a turn runs as, decided once by the channel from the signed webhook and
 // never from model-readable text. Adapted from Foreman's agent/lib/trust.ts
 // (vercel-labs/eve-software-factory-template).
 //
 // - Unattended runs (an issue labelled `factory`, red CI on a PR) run as
-//   AUTONOMOUS_PRINCIPAL. Nobody is there to answer an approval card, so the
+//   AUTONOMOUS_PRINCIPAL. Scheduled runs (agent/schedules/) run as the app's
+//   own identity, and are unattended too. Nobody is there to answer an approval card, so the
 //   approval policy denies what would otherwise ask (agent/lib/approval.ts).
 // - People who mention the bot run as themselves, stamped trusted when GitHub
 //   says they are an owner, member or collaborator. Nobody else gets a turn.
@@ -43,8 +45,9 @@ export const stampTrusted = (auth: SessionAuthContext): SessionAuthContext => ({
   attributes: { ...auth.attributes, [TRUSTED_ATTRIBUTE]: "true" },
 })
 
+/** Whether nobody is there to answer approvals: an issue or CI run, or a schedule. */
 export const isAutonomous = (auth: SessionAuthContext | null | undefined): boolean =>
-  auth?.principalId === AUTONOMOUS_PRINCIPAL
+  auth?.principalId === AUTONOMOUS_PRINCIPAL || (auth != null && isScheduleAuth(auth))
 
 export const isTrusted = (auth: SessionAuthContext | null | undefined): boolean =>
   auth?.attributes[TRUSTED_ATTRIBUTE] === "true"
