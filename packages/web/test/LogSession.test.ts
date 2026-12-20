@@ -5,7 +5,7 @@ import { ClimberApi } from "@climb/domain/ClimberApi.api"
 import { Climbing, ClimbingHandlers } from "@climb/domain/Climbing.model"
 import { ClimbSessionId } from "@climb/domain/ClimbSession/ClimbSession.id"
 import { ProblemId } from "@climb/domain/ClimbSession/Problem"
-import { dayAt } from "@climb/domain/Training/Periodization"
+import { dayAt, isoOf } from "@climb/domain/Training/Periodization"
 import { CurrentActor } from "@climb/domain/CurrentActor.context"
 import { SignedIn } from "@climb/domain/SignedIn.middleware"
 import { it } from "@effect/vitest"
@@ -76,6 +76,37 @@ for (const [url, tab, content] of [
     })
   })
 }
+
+it.live("restarts a stopped plan with today's date and the next cycle settings", () =>
+  Effect.gen(function* () {
+    const client = yield* ClimberApi.Client
+    const today = dayAt(Date.now())
+    const next = { baselineGrade: "V6", sessionsPerWeek: 4, weeks: { capacity: 6, strength: 3, power: 4, deload: 2 } } as const
+    yield* client.StartTrainingPlan({ climberId, startsOn: today - 3, baselineGrade: "V4", sessionsPerWeek: 3 })
+    yield* client.AdjustNextCycle({ climberId, ...next })
+
+    const { play, click, section } = yield* mountApp(isoOf(today))
+    const restart = HtmlLocator.role("button", { name: "Restart plan" })
+    const stop = HtmlLocator.role("button", { name: "Stop the plan" })
+    yield* click("Plan")
+    yield* section("Plan")
+    yield* play.expect(HtmlLocator.role("heading", { name: "Cycle 1" })).toExist()
+    yield* play.expect(restart).toHaveCount(0)
+    yield* click("Stop the plan")
+    yield* play.expect(stop).toHaveCount(0)
+    yield* play.expect(restart).toExist()
+
+    yield* click("Restart plan")
+    yield* section("Plan")
+    yield* play.expect(HtmlLocator.role("status")).toHaveText("Plan restarted.")
+    yield* play.expect(HtmlLocator.role("heading", { name: "Cycle 2" })).toExist()
+    yield* play.expect(HtmlLocator.role("heading", { name: "Next cycle" })).toExist()
+    yield* play.expect(stop).toExist()
+    yield* play.expect(restart).toHaveCount(0)
+    const dashboard = yield* client.ClimberDashboard.get(climberId)
+    expect(dashboard?.plan).toMatchObject({ status: "Active", current: { number: 2, startsOn: today, settings: next } })
+  }).pipe(Effect.scoped, Effect.provide(appLayers())),
+)
 
 it.live("keeps content and feedback aligned across tab clicks, Back and Forward", () => {
   const history = Router.memoryHistory()
