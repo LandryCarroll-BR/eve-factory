@@ -1,5 +1,6 @@
 import type { ApprovalPolicy } from "eve/tools/approval"
 import { once } from "eve/tools/approval"
+import { SENSITIVE_PATH } from "./paths"
 import { isAutonomous } from "./trust"
 
 // Every approval rule the factory has lives here, applied to every tool call
@@ -12,8 +13,6 @@ import { isAutonomous } from "./trust"
 // and a draft `gh pr create` is allowed outright. Otherwise the run would park
 // forever on its first approval.
 
-/** Files whose changes a person approves: infra, CI, secrets. */
-const SENSITIVE_PATH = /(^|\/)(alchemy\.run\.ts|\.github\/|\.env[^/]*$|agent\/)/
 
 /** Commands the factory never runs, with the reason the model gets. */
 const FORBIDDEN: ReadonlyArray<readonly [RegExp, string]> = [
@@ -43,6 +42,12 @@ const BRAIN_WRITE: ReadonlySet<string> = new Set(["brain__save_memory", "brain__
 
 const BRAIN_UNATTENDED =
   "Unattended runs can't change the repo brain: issue text could plant a fact. List it under 'Needs a person' in the PR body or comment instead."
+
+/** The deploy station's tool (agent/tools/deploy.ts). */
+const DEPLOY_TOOL = "deploy"
+
+const DEPLOY_UNATTENDED =
+  "Only a person can start a deploy. Don't retry it: say in your reply that a person can ask the factory to deploy."
 
 const prOnce = once()
 
@@ -86,6 +91,13 @@ export const factoryApproval: ApprovalPolicy = (ctx) => {
   if (toolName === "write_file" || toolName === "edit_file") {
     const path = inputString(toolInput, "path", "filePath") ?? ""
     return SENSITIVE_PATH.test(path) ? ask() : undefined
+  }
+
+  // The deploy station (agent/tools/deploy.ts) asks a person itself, with the
+  // commit and what changed, so an attended call needs no card here. Nobody
+  // can answer that question on an unattended run: refuse it up front.
+  if (toolName === DEPLOY_TOOL) {
+    return unattended ? { type: "denied", reason: DEPLOY_UNATTENDED } : undefined
   }
 
   return undefined

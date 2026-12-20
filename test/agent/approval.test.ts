@@ -117,6 +117,16 @@ describe("factoryApproval", () => {
       expect(decide(unattended, "notes__save_memory", { text: "x" })).toBeUndefined()
     })
   })
+
+  describe("deploy station", () => {
+    it("denies deploy on unattended runs", () => {
+      expect(kind(decide(unattended, "deploy", { ref: "main" }))).toBe("denied")
+    })
+
+    it("lets attended runs call deploy, which asks for itself", () => {
+      expect(decide(person, "deploy", { ref: "main" })).toBeUndefined()
+    })
+  })
 })
 
 describe("trust", () => {

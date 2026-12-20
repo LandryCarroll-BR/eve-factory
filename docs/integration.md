@@ -51,6 +51,13 @@ Not wired yet. This records what's decided and the facts behind it.
 - **Reads only:** `ClimberDashboard.get` and `ClimbSessionDetail.get`. Commands stay off MCP, so the factory can't change the climber's data.
 - **The Worker's own URL** serves `/mcp`. The app's Worker forwards only `/api`.
 
+## Decided: deploys (2026-12-19)
+
+- **The factory deploys through GitHub Actions,** not from its sandbox. The `deploy` tool dispatches `.github/workflows/deploy.yml` as the GitHub App after a person approves the commit. The workflow runs `alchemy deploy --stage prod` with Cloudflare API-token credentials (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`) from the `production` environment.
+- **One approval,** the tool's `ctx.ask`. The `production` environment has no required reviewers. It only holds the secrets and limits deploys to `main` and `factory/*`.
+- **`main` or a `factory/*` branch,** with CI's `check` green. A branch that changes `.github/` can't deploy.
+- See `docs/factory.md` → Deploys.
+
 ## How they connect (planned)
 
 EVE on Vercel calls services that Alchemy deploys to Cloudflare, such as Workers and `@alchemy.run/domain` Apis, over HTTPS:
