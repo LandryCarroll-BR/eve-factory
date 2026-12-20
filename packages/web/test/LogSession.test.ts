@@ -232,6 +232,26 @@ for (const grade of [null, "V10"] as const) {
   )
 }
 
+it.live("moves focus within a group, keeps a grade selected and supports multiple styles", () =>
+  Effect.gen(function* () {
+    const { play, click } = yield* mountApp()
+    const button = (name: string) => HtmlLocator.role("button", { name })
+    yield* click("Just log a session")
+    yield* click("V5")
+    yield* click("V5")
+    yield* play.expect(button("V5")).toHaveAttribute("aria-pressed", "true")
+    yield* play.press("ArrowRight")
+    yield* play.expect(button("V6")).toBeFocused()
+    yield* play.expect(button("V6")).toHaveAttribute("aria-pressed", "false")
+    yield* click("Crimp")
+    yield* click("Roof")
+    yield* play.expect(button("Crimp")).toHaveAttribute("aria-pressed", "true")
+    yield* play.expect(button("Roof")).toHaveAttribute("aria-pressed", "true")
+    yield* click("Roof")
+    yield* play.expect(button("Roof")).toHaveAttribute("aria-pressed", "false")
+  }).pipe(Effect.scoped, Effect.provide(appLayers())),
+)
+
 it.live("logs a problem, and the session list shows it", () =>
   Effect.gen(function* () {
     const client = yield* ClimberApi.Client

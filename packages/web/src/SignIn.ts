@@ -4,6 +4,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as Schema from "effect/Schema"
 import { Command, Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { Button, Input } from "effect/ui/kit"
 
 export const SignInMessage = UiSchema.TaggedEnum({
   UpdatedPassphrase: { passphrase: Schema.String },
@@ -53,22 +54,24 @@ export const SignIn = Html.component({
     SubmittedSignIn: ($) => $.evolve({ error: null }).run(SendSignIn.make({ passphrase: $.model.passphrase })),
     FailedSignIn: ($, { reason }) => $.evolve({ error: reason === "" ? null : reason }),
   },
-  view: (h, model) =>
-    h.form.class("card stack").style({ marginTop: "20vh" }).on("submit", SignInMessage.SubmittedSignIn()).children(
-      h.h1("Climb Log"),
-      h.label.children(
-        "Passphrase",
-        h.input
-          .attr("type", "password")
-          .attr("autocomplete", "current-password")
-          .value(model.passphrase)
-          .on("input", ({ value }) => SignInMessage.UpdatedPassphrase({ passphrase: value })),
+  view: (h, model) => {
+    const pending = h.isRunning(SendSignIn)
+    return h.main.class("signin").children(
+      h.form.class("card stack").on("submit", SignInMessage.SubmittedSignIn()).children(
+        h.div.class("landscape").attr("aria-hidden", "true"),
+        h.h1.class("brand").children("Climb Log"),
+        h.p.class("muted").children("Sign in to your training log."),
+        h.label.children(
+          "Passphrase",
+          Input(h, {
+            props: { value: model.passphrase },
+            onUpdate: ({ value }) => SignInMessage.UpdatedPassphrase({ passphrase: value }),
+          }).attr("type", "password").attr("autocomplete", "current-password"),
+        ),
+        Button(h, { props: { type: "submit", disabled: model.passphrase === "" || pending } })
+          .class("primary").children(pending ? "Signing in…" : "Sign in"),
+        model.error !== null && h.p.attr("role", "alert").children(model.error),
       ),
-      h.button
-        .class("primary")
-        .attr("type", "submit")
-        .disabled(model.passphrase === "" || h.isRunning(SendSignIn))
-        .children("Sign in"),
-      model.error !== null && h.p.attr("role", "alert").children(model.error),
-    ),
+    )
+  },
 }).pipe(Component.provide(SendSignIn.layer))

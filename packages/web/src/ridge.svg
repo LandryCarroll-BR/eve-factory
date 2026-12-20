@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 154" fill="none">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#37386b"/>
+      <stop offset="1" stop-color="#a7a4fa"/>
+    </linearGradient>
+    <radialGradient id="light">
+      <stop stop-color="#ffd6bd" stop-opacity=".9"/>
+      <stop offset="1" stop-color="#f6c5fa" stop-opacity="0"/>
+    </radialGradient>
+    <path id="ridge" d="M-10 115 54 83 76 88 99 79 130 88 156 80 167 81 201 63 216 68 245 52 260 54 286 32 312 55 326 59 337 70 361 82 390 72 411 81 432 77 490 106V175H-10Z"/>
+    <path id="line" d="M-10 135 48 119 65 122 121 101 153 109 201 94 225 98 250 93 266 96 291 84 320 95 353 92 405 71 428 74 480 51"/>
+    <g id="folds">
+      <use href="#line"/>
+      <use href="#line" y="5"/>
+      <use href="#line" y="10"/>
+      <use href="#line" y="15"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h480v154H0z"/>
+  <circle cx="367" cy="72" r="114" fill="url(#light)"/>
+  <circle cx="367" cy="72" r="29" fill="#fff0de"/>
+  <path stroke="white" stroke-linecap="round" opacity=".8" d="M35 39h1m65 22h1m99-41h1m37 14h1m62-21h1m135 17h1m-308-5h1m28 28h1m243-7h1m-88-25h1"/>
+  <path fill="#7573b5" d="m0 70 50-9 32 11 19-5 25 9 26-12 53 12 70-4 53 9 25-9 26 4 75-35 26 10v103H0z"/>
+  <use href="#ridge" fill="#434579"/>
+  <path fill="#bab8fd" d="m286 32 26 23 14 4 11 11 24 12-28-7-20-13-8 1-13-15-11 13-13 4 12-13-20 2zM245 52l-15 18-16 4-22 14 24-20z"/>
+  <path fill="#252748" d="M0 73 62 94 93 92 126 101 168 103 209 115 244 102 271 106 292 99 317 103 356 91 405 71 428 74 480 51v103H0z"/>
+  <g stroke="#a29feb" stroke-width=".8" opacity=".48">
+    <use href="#folds" y="6"/>
+    <use href="#folds" y="26"/>
+    <use href="#folds" y="46"/>
+    <use href="#folds" y="66"/>
+    <use href="#folds" y="86"/>
+  </g>
+</svg>

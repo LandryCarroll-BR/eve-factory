@@ -6,8 +6,13 @@ import * as AsyncResult from "effect/reactivity/AsyncResult"
 import * as Schema from "effect/Schema"
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { Button, makeToggleGroup } from "effect/ui/kit"
 import { ClimbingUI } from "./Climbing.ts"
 import { describeFailure } from "./format.ts"
+
+const GradeGroup = makeToggleGroup({ value: Grade })
+const OutcomeGroup = makeToggleGroup({ value: Outcome })
+const StyleGroup = makeToggleGroup({ value: Style })
 
 const STYLES = Style.literals
 const OUTCOMES = Outcome.literals
@@ -17,7 +22,7 @@ export const LogSessionMessage = UiSchema.TaggedEnum({
   ClickedFewerAttempts: {},
   ClickedMoreAttempts: {},
   SelectedOutcome: { outcome: Outcome },
-  ToggledStyle: { style: Style },
+  SelectedStyles: { styles: Schema.Array(Style) },
   ClickedLogProblem: {},
   SucceededLogProblem: {},
   ClickedRemoveProblem: { problemId: ProblemId },
@@ -63,11 +68,9 @@ const problemRow = (h: Html.H<LogSessionMessage>, problem: Problem) =>
         problem.styles.length > 0 ? ` · ${problem.styles.join(", ")}` : "",
       ),
     ),
-    h.button
+    Button(h, { onPress: LogSessionMessage.ClickedRemoveProblem({ problemId: problem.problemId }) })
       .class("link")
-      .attr("aria-label", `Remove ${problem.grade}`)
-      .on("click", LogSessionMessage.ClickedRemoveProblem({ problemId: problem.problemId }))
-      .children("✕"),
+      .attr("aria-label", `Remove ${problem.grade}`).children("✕"),
   )
 
 /**
@@ -104,12 +107,7 @@ export const LogSession = Html.component({
       return $.evolve({ outcome, attempts: fitAttempts(outcome, $.model.attempts + 1) })
     },
     SelectedOutcome: ($, { outcome }) => $.evolve({ outcome, attempts: fitAttempts(outcome, $.model.attempts) }),
-    ToggledStyle: ($, { style }) =>
-      $.evolve({
-        styles: $.model.styles.includes(style)
-          ? $.model.styles.filter((s) => s !== style)
-          : [...$.model.styles, style],
-      }),
+    SelectedStyles: ($, { styles }) => $.evolve({ styles }),
     ClickedLogProblem: ($) => {
       const problem: Problem = {
         problemId: ProblemId.make(`${$.props.seed}:${$.model.logged}`),
@@ -168,54 +166,63 @@ export const LogSession = Html.component({
     return h.div.class("stack").children(
       h.div.class("card stack").attr("aria-label", "Log a problem").children(
         h.h2("Log a problem"),
-        h.div.class("grades").attr("role", "group").attr("aria-label", "Grade").children(
-          ...GRADES.map((grade) =>
-            h.button
-              .key(grade)
-              .class("chip")
-              .attr("aria-pressed", `${model.grade === grade}`)
-              .on("click", LogSessionMessage.SelectedGrade({ grade }))
-              .children(grade),
-          ),
-        ),
-        h.div.class("row").attr("role", "group").attr("aria-label", "Outcome").children(
-          ...OUTCOMES.map((outcome) =>
-            h.button
-              .key(outcome)
-              .class("chip")
-              .attr("aria-pressed", `${model.outcome === outcome}`)
-              .on("click", LogSessionMessage.SelectedOutcome({ outcome }))
-              .children(OUTCOME_LABELS[outcome]),
-          ),
-        ),
+        GradeGroup(h, {
+          key: "grade",
+          props: {
+            items: GRADES.map((value) => ({ value })),
+            value: [model.grade],
+          },
+          onEmit: ({ value }) => LogSessionMessage.SelectedGrade({ grade: value[0] ?? model.grade }),
+          view: (group) =>
+            group.root(h.div.class("grades").attr("aria-label", "Grade")).children(
+              ...GRADES.map((value) =>
+                group.item({ element: h.button.key(value).class("chip"), value }).children(value),
+              ),
+            ),
+        }),
+        OutcomeGroup(h, {
+          key: "outcome",
+          props: {
+            items: OUTCOMES.map((value) => ({ value })),
+            value: [model.outcome],
+          },
+          onEmit: ({ value }) => LogSessionMessage.SelectedOutcome({ outcome: value[0] ?? model.outcome }),
+          view: (group) =>
+            group.root(h.div.class("outcomes").attr("aria-label", "Outcome")).children(
+              ...OUTCOMES.map((value) =>
+                group.item({ element: h.button.key(value).class("chip"), value }).children(OUTCOME_LABELS[value]),
+              ),
+            ),
+        }),
         h.div.class("stepper").children(
           h.span.class("muted").children("Attempts"),
-          h.button
-            .attr("aria-label", "Fewer attempts")
-            .disabled(model.attempts <= (model.outcome === "Send" ? 2 : 1))
-            .on("click", LogSessionMessage.ClickedFewerAttempts())
-            .children("−"),
+          Button(h, {
+            props: { disabled: model.attempts <= (model.outcome === "Send" ? 2 : 1) },
+            onPress: LogSessionMessage.ClickedFewerAttempts(),
+          })
+            .attr("aria-label", "Fewer attempts").children("−"),
           h.output.attr("aria-label", "Attempts").children(String(model.attempts)),
-          h.button
-            .attr("aria-label", "More attempts")
-            .on("click", LogSessionMessage.ClickedMoreAttempts())
-            .children("+"),
+          Button(h, { onPress: LogSessionMessage.ClickedMoreAttempts() })
+            .attr("aria-label", "More attempts").children("+"),
         ),
-        h.div.class("row").attr("role", "group").attr("aria-label", "Styles").children(
-          ...STYLES.map((style) =>
-            h.button
-              .key(style)
-              .class("chip")
-              .attr("aria-pressed", `${model.styles.includes(style)}`)
-              .on("click", LogSessionMessage.ToggledStyle({ style }))
-              .children(style),
-          ),
-        ),
-        h.button
-          .class("primary wide")
-          .disabled(invalid !== null)
-          .on("click", LogSessionMessage.ClickedLogProblem())
-          .children(`Log ${model.grade} ${OUTCOME_LABELS[model.outcome].toLowerCase()}`),
+        h.span.class("caption").children("Styles (optional)"),
+        StyleGroup(h, {
+          key: "styles",
+          props: {
+            items: STYLES.map((value) => ({ value })),
+            value: model.styles,
+            multiple: true,
+          },
+          onEmit: ({ value }) => LogSessionMessage.SelectedStyles({ styles: value }),
+          view: (group) =>
+            group.root(h.div.class("row styles").attr("aria-label", "Styles")).children(
+              ...STYLES.map((value) =>
+                group.item({ element: h.button.key(value).class("chip"), value }).children(value),
+              ),
+            ),
+        }),
+        Button(h, { props: { disabled: invalid !== null }, onPress: LogSessionMessage.ClickedLogProblem() })
+          .class("primary wide").children(`Log ${model.grade} ${OUTCOME_LABELS[model.outcome].toLowerCase()}`),
         model.error !== null && h.p.attr("role", "alert").children(model.error),
       ),
       h.div.class("card stack").children(
@@ -251,11 +258,11 @@ export const LogSession = Html.component({
                 .on("input", ({ value }) => LogSessionMessage.UpdatedNotes({ notes: value })),
             ),
             h.div.class("row").children(
-              h.button.class("primary").attr("type", "submit").children("Save session"),
-              h.button.attr("type", "button").on("click", LogSessionMessage.ClickedCancelFinish()).children("Keep climbing"),
+              Button(h, { props: { type: "submit" } }).class("primary").children("Save session"),
+              Button(h, { onPress: LogSessionMessage.ClickedCancelFinish() }).children("Keep climbing"),
             ),
           )
-        : h.button.class("wide").on("click", LogSessionMessage.ClickedFinish()).children("Finish session"),
+        : Button(h, { onPress: LogSessionMessage.ClickedFinish() }).class("wide").children("Finish session"),
     )
   },
 })

@@ -3,12 +3,13 @@ import { ClimberId } from "@climb/domain/Climber/Climber.id"
 import { ClimbSessionId } from "@climb/domain/ClimbSession/ClimbSession.id"
 import { PlannedWorkout } from "@climb/domain/ClimbSession/PlannedWorkout"
 import { GRADES, Grade, gradeIndex, hardest } from "@climb/domain/Grade"
-import { type Cycle, dayOf, type Week, WORKOUTS, weekOn } from "@climb/domain/Training/Periodization"
+import { type Cycle, dayOf, PHASES, type Week, WORKOUTS, weekOn } from "@climb/domain/Training/Periodization"
 import * as Option from "effect/Option"
 import * as AsyncResult from "effect/reactivity/AsyncResult"
 import * as Schema from "effect/Schema"
 import { Command, Route, Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { Button } from "effect/ui/kit"
 import { ClimbingUI } from "./Climbing.ts"
 import { Feedback } from "./Feedback.ts"
 import { describeFailure, phaseClass, shortDate, shortDay, workoutTitle } from "./format.ts"
@@ -93,11 +94,11 @@ const deleteSession = (h: H, model: AppModel, sessionId: ClimbSessionId) =>
     ? h.div.class("stack").children(
         h.p("Delete this session and all its problems? This can't be undone."),
         h.div.class("row").children(
-          h.button.on("click", AppMessage.SelectedDelete({ sessionId: null })).children("Cancel"),
-          h.button.on("click", AppMessage.ConfirmedDelete({ sessionId })).children("Confirm delete"),
+          Button(h, { onPress: AppMessage.SelectedDelete({ sessionId: null }) }).children("Cancel"),
+          Button(h, { onPress: AppMessage.ConfirmedDelete({ sessionId }) }).class("danger").children("Confirm delete"),
         ),
       )
-    : h.button.on("click", AppMessage.SelectedDelete({ sessionId })).children("Delete session")
+    : Button(h, { onPress: AppMessage.SelectedDelete({ sessionId }) }).class("link danger").children("Delete session")
 
 const todayView = (h: H, dashboard: Dashboard, today: string, model: AppModel) => {
   const plan = dashboard.plan
@@ -110,7 +111,7 @@ const todayView = (h: H, dashboard: Dashboard, today: string, model: AppModel) =
         ...open.map((s) =>
           h.div.key(s.sessionId).class("row spread").children(
             h.span(`Started ${new Date(s.startedAt).toLocaleString()}`),
-            h.button.class("primary").on("click", AppMessage.ClickedResume({ sessionId: s.sessionId })).children("Resume"),
+            Button(h, { onPress: AppMessage.ClickedResume({ sessionId: s.sessionId }) }).class("primary").children("Resume"),
             deleteSession(h, model, s.sessionId),
           ),
         ),
@@ -124,22 +125,22 @@ const todayView = (h: H, dashboard: Dashboard, today: string, model: AppModel) =
               h.p(`Cycle ${plan.current.number} starts ${shortDay(plan.current.startsOn)}.`),
             )
           : weekCard(h, plan.current, week),
-    h.button
-      .class(open.length > 0 ? "wide" : "primary wide")
-      .on("click", AppMessage.ClickedStartSession({ plannedWorkout: null }))
-      .children("Start an unplanned session"),
+    Button(h, { onPress: AppMessage.ClickedStartSession({ plannedWorkout: null }) })
+      .class("wide", !week && open.length === 0 && "primary").children("Start an unplanned session"),
     lastSession(h, dashboard),
   )
 }
 
 const weekCard = (h: H, cycle: Cycle, week: Week) =>
   h.div.class("card stack").attr("aria-label", "This week").children(
-    h.div.class("row spread").children(
-      h.h2(`Week ${week.week} of ${cycle.weeks.length}`),
-      h.span.class(`badge ${phaseClass(week.phase)}`).children(week.phase),
+    h.div.class("banner stack").children(
+      h.div.class("row").children(
+        h.h2(`Week ${week.week} of ${cycle.weeks.length}`),
+        h.span.class(`badge ${phaseClass(week.phase)}`).children(week.phase),
+      ),
+      h.p.class("muted").children(PHASE_BLURB[week.phase]),
     ),
-    h.p.class("muted").children(PHASE_BLURB[week.phase]),
-    h.ul.class("list").children(
+    h.ul.class("list workouts").children(
       ...week.workouts.map((workout) =>
         h.li.key(String(workout.slot)).children(
           h.div.class("stack").style({ gap: "2px" }).children(
@@ -149,14 +150,11 @@ const weekCard = (h: H, cycle: Cycle, week: Week) =>
               ` · ${WORKOUTS[workout.type].description}`,
             ),
           ),
-          h.button
-            .on(
-              "click",
-              AppMessage.ClickedStartSession({
-                plannedWorkout: { cycle: cycle.number, week: week.week, slot: workout.slot },
-              }),
-            )
-            .children("Start"),
+          Button(h, {
+            onPress: AppMessage.ClickedStartSession({
+              plannedWorkout: { cycle: cycle.number, week: week.week, slot: workout.slot },
+            }),
+          }).class("primary").children("Start"),
         ),
       ),
     ),
@@ -198,7 +196,7 @@ const planView = (h: H, dashboard: Dashboard, model: AppModel, today: string) =>
         ),
       ),
       h.div.class("row").children(
-        ...(["Capacity", "Strength", "Power", "Deload"] as const).map((phase) =>
+        ...PHASES.map((phase) =>
           h.span.key(phase).class(`badge ${phaseClass(phase)}`).children(phase),
         ),
       ),
@@ -218,12 +216,12 @@ const planView = (h: H, dashboard: Dashboard, model: AppModel, today: string) =>
             .value(nextBaseline)
             .on("change", ({ value }) => AppMessage.SelectedNextBaseline({ grade: value as Grade }))
             .children(...GRADES.map((g) => h.option.key(g).attr("value", g).children(g))),
-          h.button
-            .disabled(nextBaseline === plan.next.baselineGrade)
-            .on("click", AppMessage.ClickedSaveNextBaseline())
-            .children("Save"),
+          Button(h, {
+            props: { disabled: nextBaseline === plan.next.baselineGrade },
+            onPress: AppMessage.ClickedSaveNextBaseline(),
+          }).class("primary").children("Save"),
         ),
-        h.button.class("link").on("click", AppMessage.ClickedStopPlan()).children("Stop the plan"),
+        Button(h, { onPress: AppMessage.ClickedStopPlan() }).class("link danger").children("Stop the plan"),
       ),
   )
 }
@@ -231,7 +229,11 @@ const planView = (h: H, dashboard: Dashboard, model: AppModel, today: string) =>
 const progressView = (h: H, dashboard: Dashboard, model: AppModel) => {
   const weeks = dashboard.weeks.slice(-12)
   if (weeks.length === 0) {
-    return h.div.class("card").children(h.p.class("muted").children("Finish a session to see your progress."))
+    return h.div.class("card empty stack").children(
+      h.span.class("icon Progress").attr("aria-hidden", "true"),
+      h.h2("No sessions yet"),
+      h.p.class("muted").children("Finish a session to see your progress."),
+    )
   }
   const top = Math.max(1, ...weeks.map((w) => (w.hardestSend === null ? 0 : gradeIndex(w.hardestSend))))
   const sendsTop = Math.max(1, ...weeks.map((w) => w.sends))
@@ -263,7 +265,7 @@ const progressView = (h: H, dashboard: Dashboard, model: AppModel) => {
       ),
     )
   return h.div.class("stack").children(
-    h.div.class("card stats").style({ gridTemplateColumns: "repeat(2, 1fr)" }).children(
+    h.div.class("card stats totals").children(
       h.div(h.strong(String(totals.sessions)), h.span.class("muted").children("sessions")),
       h.div(h.strong(String(totals.sends)), h.span.class("muted").children("sends")),
       h.div(h.strong(String(totals.flashes)), h.span.class("muted").children("flashes")),
@@ -407,10 +409,8 @@ export const App = Html.component({
           }
           return h.div.class("stack").children(
             Setup(h, { props: { climberId: h.props.climberId, today: h.props.today } }),
-            h.button
-              .class("wide")
-              .on("click", AppMessage.ClickedStartSession({ plannedWorkout: null }))
-              .children("Just log a session"),
+            Button(h, { onPress: AppMessage.ClickedStartSession({ plannedWorkout: null }) })
+              .class("wide").children("Just log a session"),
           )
         }
         switch (model.tab) {
@@ -426,6 +426,17 @@ export const App = Html.component({
       },
     })
     return h.div.children(
+      h.div.class("topbar").children(
+        h.div.class("brand").children("Climb Log"),
+        h.nav.class("tabs").attr("aria-label", "Sections").children(
+          ...tabs.map((tab) =>
+            Button(h, { onPress: AppMessage.ClickedTab({ tab }) })
+              .key(tab)
+              .attr("aria-current", model.tab === tab ? "page" : "false")
+              .children(h.span.class("icon", tab).attr("aria-hidden", "true"), tab),
+          ),
+        ),
+      ),
       h.header.class("header").children(
         h.h1(model.tab === "Log" ? "Session" : model.tab),
         h.span.class("muted").children(shortDate(h.props.today)),
@@ -436,15 +447,6 @@ export const App = Html.component({
         content,
         model.tab === "Log" && model.session !== null && deleteSession(h, model, model.session),
         Feedback(h, { key: model.tab, props: { tab: model.tab } }),
-      ),
-      h.nav.class("tabs").attr("aria-label", "Sections").children(
-        ...tabs.map((tab) =>
-          h.button
-            .key(tab)
-            .attr("aria-current", model.tab === tab ? "page" : "false")
-            .on("click", AppMessage.ClickedTab({ tab }))
-            .children(tab),
-        ),
       ),
     )
   },
