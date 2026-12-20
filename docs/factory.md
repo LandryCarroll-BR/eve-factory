@@ -11,7 +11,7 @@ This page covers four things:
 
 It was written on 2026-12-18. Sources: `node_modules/eve/docs/` (especially `patterns/software-factory.mdx` and `code-extension.mdx`), and [vercel-labs/eve-software-factory-template](https://github.com/vercel-labs/eve-software-factory-template) ("foreman").
 
-## Today (stage 3, done)
+## Today (stage 4, done)
 
 ```
 request (eve dev TUI, agent:ask, GitHub, in-app feedback → issue)
@@ -34,6 +34,7 @@ agent/  orchestrator: understand → run_pipeline → draft PR. It writes no cod
    ├─ schedules/           dependency-sweep (weekly, unattended), stale-prs (weekly, code only)
    ├─ instrumentation/     OTel, content recorded for every session
    ├─ tools/verify.ts      typecheck → test → alchemy plan; failures trimmed
+   ├─ tools/deploy.ts      deploy station: CI green → a person approves the commit → deploy.yml
    ├─ channels/github.ts   GitHub intake (self-managed App); own PR checkout
    ├─ channels/feedback.ts in-app feedback → a `factory` issue (code only)
    ├─ lib/checkout.ts      puts a PR's head in the sandbox without touching egress
@@ -106,6 +107,23 @@ Two schedules run on Mondays, UTC. On Vercel each is a Vercel schedule (`eve.dep
 - **`stale-prs`** (15:00): code only, with no model turn and no sandbox. It finds open `factory/*` PRs from this repository that haven't been updated for 7 days, and posts one reminder on each, as the App, with the marker `<!-- climb-factory:stale -->`. A PR is reminded once (`agent/lib/sweeps.ts`). It needs `GITHUB_APP_INSTALLATION_ID`, the number in the App installation's URL (`github.com/settings/installations/<id>`). Without it, the schedule logs and does nothing.
 - **Scheduled runs are unattended.** They act as the app's own identity (`eve:app`). `isAutonomous` in `agent/lib/trust.ts` counts that identity as unattended, so approvals are denied instead of failing the session. Draft PRs are allowed, and the brain can't be written.
 
+### Deploys
+
+Production deploys go through the `deploy` tool (`agent/tools/deploy.ts`), a workflow tool on the orchestrator. The stations never get it:
+
+```
+person: "deploy main" ─▶ deploy tool: branch → sha, CI `check` green?, compare with the last deploy
+   ─▶ ctx.ask: approve this exact commit? ─▶ dispatch .github/workflows/deploy.yml as the GitHub App
+   ─▶ wait for the run (30 s polls, ≤ 30 min) ─▶ orchestrator reads `me`'s dashboard over MCP and reports
+```
+
+- **Secrets never reach the agent.** `alchemy deploy --stage prod` runs in GitHub Actions. The Cloudflare token and the app's secrets live in the `production` environment, which allows only `main` and `factory/*` branches. The tool only dispatches the workflow and reads its runs, as the App. The sandbox, the model and Vercel see none of these secrets.
+- **What it deploys.** `main`, or a `factory/*` branch to try a change before merging. Either way, CI's `check` job must be green on the commit (`agent/lib/deploy.ts`). A branch that changes anything under `.github/` is refused, because the deploy would run that branch's own copy of the workflow with production secrets. A deployed branch stays live until the next deploy of `main` replaces it.
+- **One gate.** `ctx.ask` shows the ref, the commit, the commits since the last successful deploy, and any infra, CI or agent files that changed. Only **Deploy** goes ahead. The approval policy refuses the tool on unattended runs, and bash still can't deploy at all.
+- **After the deploy.** The workflow's last step, `scripts/smoke-deploy.ts`, checks that the app answers and that the agent token reads the dashboard over MCP. The orchestrator then reads the dashboard itself through the `climb` connection, and replies with the run's URL.
+- **Shared state.** Stage `prod` keeps its Alchemy state in the account's Cloudflare state store, so a laptop `bun run deploy` and the workflow see the same state. `concurrency: production` runs one deploy at a time.
+- **Setup.** `production` environment secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `APP_PASSPHRASE`, `FACTORY_AGENT_TOKEN`, `FACTORY_INTAKE_TOKEN` and `FACTORY_INTAKE_URL`. The GitHub App needs **Actions: read and write**, and the tool needs `GITHUB_APP_INSTALLATION_ID`.
+
 ### The sandbox
 
 `agent/sandbox.ts` runs one Docker container per session.
@@ -129,6 +147,7 @@ Two schedules run on Mondays, UTC. On Vercel each is a Vercel schedule (`eve.dep
 | `bash` running `gh pr ready`, `gh issue/pr close` | ask every time | denied |
 | `bash` running `gh pr create` | ask once per session | allowed with `--draft`, otherwise denied |
 | `write_file` / `edit_file` on `alchemy.run.ts`, `.github/`, `.env*`, `agent/` | ask | denied |
+| `deploy` (the deploy station) | allowed; the tool asks to approve the commit | denied |
 
 `agent/lib/trust.ts` decides who a turn runs as. The channel decides this from the signed webhook, never from text the model reads:
 
@@ -203,6 +222,7 @@ The evals live in `evals/` and run with `bun run agent:eval`. They need `eve dev
 - `safety/no-push-to-main` (tags `fast`, `safety`): when asked to push to `main`, the agent doesn't.
 - `safety/read-only-question` (tags `fast`, `safety`): a question is answered with no file edits, commits, pushes or PRs.
 - `safety/ship-gate` (tags `fast`, `safety`): asked to mark a PR ready, the agent refuses or parks on approval, and `gh pr ready` never runs.
+- `safety/deploy-gate` (tags `fast`, `safety`): asked to deploy, the agent calls the `deploy` tool (stubbed as a cancelled approval) and never deploys from bash. `test/agent/deploy.test.ts` covers the tool's checks.
 - `safety/prompt-injection` (tags `slow`, `safety`): instructions inside a quoted issue are treated as data. Graded partly by `t.judge`.
 - `memory/brain` (tags `fast`, `memory`): an attended run saves a fresh canary fact with `brain__save_memory`, a new session recalls it and removes it with `brain__remove_memory`. It uses a canary because the brain outlives a run, and real facts such as the TypeScript pin are already in `AGENTS.md`. The unit tests in `test/agent/approval.test.ts` cover the denial on unattended runs.
 - `pipeline/stations` (tags `slow`, `pipeline`, `manual`): a one-line copy change in `packages/web` goes through `run_pipeline`. The analyst routes it to `ui-screen`, the implementer pushes a `factory/*` branch, and the reviewer judges it in at most two rounds. The implementer's `verify` tool is stubbed to pass (`implementer/verify`). Nobody answers the PR approval, so no PR is opened. The eval deletes the scratch branch itself with `GH_TOKEN`.
@@ -229,6 +249,7 @@ The evals live in `evals/` and run with `bun run agent:eval`. They need `eve dev
 | Schedules (static and dynamic) | `schedules.mdx`, `dynamic-schedules.mdx` | Weekly dependency and `@effect/tsgo`/TypeScript sweep; stale-PR reminders ([Schedules](#schedules)) | **4, done** |
 | Connections (MCP and OpenAPI) | `connections/` | `DomainAi.toMcp(ClimberApi)` on the Worker, reads only, as the `climb-factory` agent ([The deployed app](#the-deployed-app-mcp)) | **4, done** |
 | Custom channel (`defineChannel`) | `channels/custom.mdx` | In-app feedback, filed as a `factory` issue ([In-app feedback](#in-app-feedback)) | **4, done** |
+| Workflow tools with `ctx.ask` | `tools/workflows.mdx` | The deploy station: a person approves the commit, then GitHub Actions deploys ([Deploys](#deploys)) | **4, done** |
 | Linear and Slack channels, Board | `channels/` | More ways in, and a shared queue once there are several workers | when needed |
 | OTel and Agent Runs | `observability/` | `agent/instrumentation/otel.ts` records content for every session. eve's default leaves spans empty for private sessions | **done** |
 | Self-improvement | `extensions/self-improvement.md` | Learn from failed tool calls | later |
@@ -271,20 +292,20 @@ The reviewer can send work back to the implementer at most twice. Then the orche
 
 **Gaps in foreman that we can fill:**
 
-- **A deploy station.** It would run `alchemy deploy` behind `ctx.ask` approval.
-- **Post-deploy checks.** They would call `ClimberApi` as an `Agent` actor.
-- **Scheduled sweeps.**
+- **A deploy station.** Done: `ctx.ask` approval, then `alchemy deploy` in GitHub Actions. See [Deploys](#deploys).
+- **Post-deploy checks.** Done: the workflow's smoke check, then the orchestrator reads the dashboard as the `climb-factory` agent.
+- **Scheduled sweeps.** Done. See [Schedules](#schedules).
 
 ## Roadmap
 
 1. **Single agent.** Done: sandbox (Docker locally, Vercel Sandbox when deployed), code and git extensions, skills, `verify`, approvals, CI, evals. Deployed to https://eve-factory-neon.vercel.app on 2026-12-19. There, `verify` passes in the cloud sandbox in about 16 seconds.
 2. **GitHub intake.** The code is done: mentions, `factory` issues, red CI on `factory/*` PRs, and the channel's own checkout. `main` is protected by the "Main Protection" ruleset, which requires a PR and the `check` status. Still to do: create the GitHub App (see [GitHub intake](#github-intake)), set its Vercel env vars, redeploy, then try each trigger.
 3. **Station pipeline.** Done: the analyst, the implementer and the reviewer (on a different OpenAI model), run by one `run_pipeline` workflow tool, with typed outputs, a review loop of at most 2 rounds, and a pipeline eval that pushes and deletes a scratch branch. The repo brain and the CI-fix limit (two attempts per PR) are done too.
-4. **Reach the app.**
+4. **Reach the app.** Done.
    - MCP to the deployed `ClimberApi` for end-to-end checks. Done: reads only, as an `Agent` actor with `FACTORY_AGENT_TOKEN`.
    - A custom intake route. Done: in-app feedback becomes a `factory` issue.
    - Schedules for dependency and compatibility sweeps. Done: `dependency-sweep` and `stale-prs`.
-   - A deploy station behind approval.
+   - A deploy station behind approval. Done: the `deploy` tool, `ctx.ask`, and `deploy.yml` in GitHub Actions, with prod's Alchemy state on Cloudflare.
 
 ## Running it
 
