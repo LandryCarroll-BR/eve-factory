@@ -23,7 +23,7 @@ agent/  orchestrator: understand → run_pipeline → draft PR. It writes no cod
    │    └─ subagents/        stations, `tool: false`, all in the orchestrator's sandbox
    │         ├─ analyst/      read-only; returns a Plan with acceptance criteria
    │         ├─ implementer/  verify; reads the coding skills from the sandbox; pushes
-   │         └─ reviewer/     read-only, gpt-6.2-sol; judges the pushed branch
+   │         └─ reviewer/     read-only, gpt-6-luna; judges the pushed branch
    ├─ extensions/code.ts   coding harness; loads the checkout's AGENTS.md
    ├─ extensions/git.ts    GitHub instructions + `pr` skill (gh pr create --draft)
    ├─ skills/              domain-feature, ui-screen, ci-triage (for the implementer), writing-quality
@@ -52,11 +52,12 @@ The orchestrator hands every code change to `run_pipeline` (`agent/tools/run_pip
 
 | Station | Model | Can write | Approval policy |
 | --- | --- | --- | --- |
-| `analyst` | `gpt-6.3-astra` | no: `write_file` and `edit_file` removed, commits and pushes denied | `readOnlyApproval` |
-| `implementer` | `gpt-6.3-astra` | yes, and pushes `factory/*` branches; can't open PRs | `implementerApproval` |
-| `reviewer` | `gpt-6.2-sol` | no, as the analyst | `readOnlyApproval` |
+| `analyst` | `gpt-6-luna` | no: `write_file` and `edit_file` removed, commits and pushes denied | `readOnlyApproval` |
+| `implementer` | `gpt-6.2-sol` | yes, and pushes `factory/*` branches; can't open PRs | `implementerApproval` |
+| `reviewer` | `gpt-6-luna` | no, as the analyst | `readOnlyApproval` |
 
 - **Why one pipeline tool, not one `run_<id>` tool per station.** eve's docs say to run dependent steps from one workflow tool. Code also enforces the two-round limit more reliably than a prompt does.
+- **Why these models.** Cost. The orchestrator, analyst and reviewer run on `gpt-6-luna` ($0.10 in / $0.50 out per 1M tokens). The implementer writes the code, so it runs on `gpt-6.2-sol` ($2/$10). If plans or reviews get too weak, move the analyst up to Sol first. A token cap per session (`agent/lib/limits.ts`, set on the root and inherited by the stations) stops a run after 2M new input or 200k output tokens. An attended run asks a person whether to continue; an unattended run fails.
 - **Why a different model for the reviewer.** It shouldn't share the implementer's blind spots. It is another OpenAI model, not another vendor, so we need no second API key. Revisit with `anthropic()` from `eve/models/anthropic` if reviews are too lenient.
 - **One sandbox.** Every station uses `defineParentSandbox()`, so `agent/sandbox.ts` (checkout, egress, `GH_TOKEN`) applies to all of them, and nothing new is built. The reviewer judges only pushed work: it reads a `git worktree` of `origin/<branch>`, not the working tree.
 - **Isolation.** A declared subagent inherits nothing from the root. Each station's `agent.ts` sets its model and approval policy. Its `instructions.md` sets its prompt. The implementer re-exports `verify`. No station mounts the code extension: a second mount breaks `eve build`, because `agent/sandbox.ts` imports from it. So each station's instructions tell it to read `AGENTS.md` first.

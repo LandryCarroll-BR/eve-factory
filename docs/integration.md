@@ -6,7 +6,7 @@ Not wired yet. This records what's decided and the facts behind it.
 
 - **The agent framework is EVE.** Build the software factory's agent(s) with the `eve` package: `defineAgent`, tools in `agent/tools/`, subagents in `agent/subagents/`. We don't use `@alchemy.run/ai` or domain AI processes for agent logic.
 - **EVE runs on Vercel.** Deploy with `eve deploy` (after `eve link`).
-- **Model:** `openai("gpt-6.3-astra")` from `eve/models/openai`. It calls OpenAI directly with `OPENAI_API_KEY`, with no Vercel AI Gateway.
+- **Model:** `openai("gpt-6-luna")` from `eve/models/openai` for the orchestrator, analyst and reviewer, and `gpt-6.2-sol` for the implementer. It calls OpenAI directly with `OPENAI_API_KEY`, with no Vercel AI Gateway.
   - We rejected the Gateway with BYOK: it needs a prepaid Gateway credit balance, and failed BYOK calls fall back to Vercel's keys, billed to those credits.
   - Source: `node_modules/eve/docs/reference/_parts/typescript-api/provider-models.md`.
 - **Infra is on Cloudflare, deployed by Alchemy,** using the `default` Alchemy profile (Cloudflare OAuth).
