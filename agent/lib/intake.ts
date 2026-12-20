@@ -3,6 +3,35 @@ import { FACTORY_BRANCH_PREFIX } from "./checkout"
 // Reading raw GitHub webhook payloads for the channel's intake decisions
 // (agent/channels/github.ts). Kept here so they can be tested.
 
+/** The GitHub App's name, as people mention it, and the login its comments carry. */
+export const BOT_NAME = "climb-factory"
+export const BOT_LOGIN = `${BOT_NAME}[bot]`
+
+/** Pages of 100 comments read before giving up. */
+const MAX_COMMENT_PAGES = 5
+
+/**
+ * Up to 500 comments on an issue or PR, oldest first. `get` sends a GitHub
+ * REST GET with the App's token and returns the parsed body: `ctx.github`
+ * in a channel hook, `callGitHubApi` in a schedule.
+ */
+export const listIssueComments = async (
+  get: (path: string) => Promise<unknown>,
+  repository: { readonly owner: string; readonly name: string },
+  issueNumber: number,
+): Promise<Array<unknown>> => {
+  const comments: Array<unknown> = []
+  for (let page = 1; page <= MAX_COMMENT_PAGES; page++) {
+    const body = await get(
+      `/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}/issues/${issueNumber}/comments?per_page=100&page=${page}`,
+    )
+    const batch = Array.isArray(body) ? body : []
+    comments.push(...batch)
+    if (batch.length < 100) break
+  }
+  return comments
+}
+
 const asRecord = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>) : undefined
 

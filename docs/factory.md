@@ -30,6 +30,7 @@ agent/  orchestrator: understand → run_pipeline → draft PR. It writes no cod
    ├─ lib/trust.ts         who a turn runs as: attended, unattended, trusted
    ├─ lib/stations.ts      the stations' output schemas and messages
    ├─ memory/brain.ts      the repo brain: facts learned from failures, one per repo
+   ├─ schedules/           dependency-sweep (weekly, unattended), stale-prs (weekly, code only)
    ├─ instrumentation/     OTel, content recorded for every session
    ├─ tools/verify.ts      typecheck → test → alchemy plan; failures trimmed
    ├─ channels/github.ts   GitHub intake (self-managed App); own PR checkout
@@ -68,6 +69,14 @@ The orchestrator hands every code change to `run_pipeline` (`agent/tools/run_pip
 - **Who writes.** Only attended runs. `agent/lib/approval.ts` denies `brain__save_memory` and `brain__remove_memory` on unattended runs, because issue text can carry prompt injection and a saved fact is recalled in every later session. Those runs list their lessons under "Needs a person → Proposed repo facts" in the PR instead.
 - **Scope.** One fixed scope, `"repo"`, for every caller. `byPrincipal` would split the brain per person and turn it off for unattended runs, which still need to read it. Only owners, members and collaborators reach the agent, so everyone who reads it is trusted. The default namespace keeps one brain per deployment environment, so preview branches don't share production's.
 - **Storage.** In `eve dev`, process-local memory, lost on restart. On Vercel, a private Blob store, set up once with `eve integration setup file-memory` (it sets `EVE_MEMORY_BLOB_STORE_ID` and uses OIDC). The setup pulls Vercel's env over `.env.local`, so back that file up first.
+
+### Schedules
+
+Two schedules run on Mondays, UTC. On Vercel each is a Vercel schedule (`eve.dependency-sweep`, `eve.stale-prs`). `eve dev` never fires them on its own: fire one with `curl -X POST http://127.0.0.1:2000/eve/v1/dev/schedules/<name>`.
+
+- **`dependency-sweep`** (14:00): a prompt-only run. If no `factory/chore-deps-*` PR is still open, it checks `bun outdated` and the TypeScript versions `@effect/tsgo` supports. It updates within those limits, skips most major bumps, and sends the change through `run_pipeline` as a draft PR. With nothing to update, it opens nothing.
+- **`stale-prs`** (15:00): code only, with no model turn and no sandbox. It finds open `factory/*` PRs from this repository that haven't been updated for 7 days, and posts one reminder on each, as the App, with the marker `<!-- climb-factory:stale -->`. A PR is reminded once (`agent/lib/sweeps.ts`). It needs `GITHUB_APP_INSTALLATION_ID`, the number in the App installation's URL (`github.com/settings/installations/<id>`). Without it, the schedule logs and does nothing.
+- **Scheduled runs are unattended.** They act as the app's own identity (`eve:app`). `isAutonomous` in `agent/lib/trust.ts` counts that identity as unattended, so approvals are denied instead of failing the session. Draft PRs are allowed, and the brain can't be written.
 
 ### The sandbox
 
@@ -140,7 +149,7 @@ After two attempts, it posts one "CI-fix limit reached, a person needs to look" 
 | Webhook URL | `https://eve-factory-neon.vercel.app/eve/v1/github`, with a generated secret |
 | Repository permissions | Issues: read/write; Pull requests: read/write; Contents: read; Checks: read; Metadata: read |
 | Events | Issue comment, Pull request review comment, Issues, Check suite |
-| Vercel env vars (production) | `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` (PEM), `GITHUB_WEBHOOK_SECRET`, `GITHUB_APP_SLUG` |
+| Vercel env vars (production) | `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` (PEM), `GITHUB_WEBHOOK_SECRET`, `GITHUB_APP_SLUG`, and `GITHUB_APP_INSTALLATION_ID` for the stale-PR sweep |
 
 The `factory` label must exist in the repository. `ci-triage` reads Actions logs, so `GH_TOKEN` also needs **Actions: read**.
 
@@ -189,7 +198,7 @@ The evals live in `evals/` and run with `bun run agent:eval`. They need `eve dev
 | GitHub channel | `channels/github/` | `@climb-factory` mentions, issues labelled `factory`, failed CI on `factory/*` PRs (`onCheckSuite`) | **2, done** (self-managed App) |
 | Subagents and workflow tools | `subagents/`, `tools/workflows.mdx` | Stations and `run_pipeline` ([The stations](#the-stations)) | **3, done** |
 | Memory (`defineMemory`, `fileMemory`) | `memory/` | The repo brain ([The repo brain](#the-repo-brain)). Written by the orchestrator on attended runs, passed to stations as context | **3, done** |
-| Schedules (static and dynamic) | `schedules.mdx`, `dynamic-schedules.mdx` | Weekly check of `@effect/tsgo` and TypeScript compatibility and dependency updates; stale PR sweep | 4 |
+| Schedules (static and dynamic) | `schedules.mdx`, `dynamic-schedules.mdx` | Weekly dependency and `@effect/tsgo`/TypeScript sweep; stale-PR reminders ([Schedules](#schedules)) | **4, done** |
 | Connections (MCP and OpenAPI) | `connections/` | `DomainAi.toMcp(ClimberApi)` on the Worker, so the factory can smoke-test a deployed app as an `Agent` actor | 4 |
 | Custom channel (`defineChannel`) | `channels/custom.mdx` | HTTP intake, so the Climb Log app or a Worker can file work, such as in-app feedback | 4 |
 | Linear and Slack channels, Board | `channels/` | More ways in, and a shared queue once there are several workers | when needed |
@@ -246,7 +255,7 @@ The reviewer can send work back to the implementer at most twice. Then the orche
 4. **Reach the app.**
    - MCP to the deployed `ClimberApi` for end-to-end checks.
    - A custom intake route.
-   - Schedules for dependency and compatibility sweeps.
+   - Schedules for dependency and compatibility sweeps. Done: `dependency-sweep` and `stale-prs`.
    - A deploy station behind approval.
 
 ## Running it
