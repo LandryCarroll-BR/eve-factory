@@ -123,6 +123,7 @@ person: "deploy main" ─▶ deploy tool: branch → sha, CI `check` green?, com
 - **After the deploy.** The workflow's last step, `scripts/smoke-deploy.ts`, checks that the app answers and that the agent token reads the dashboard over MCP. The orchestrator then reads the dashboard itself through the `climb` connection, and replies with the run's URL.
 - **Shared state.** Stage `prod` keeps its Alchemy state in the account's Cloudflare state store, so a laptop `bun run deploy` and the workflow see the same state. `concurrency: production` runs one deploy at a time.
 - **Setup.** `production` environment secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `APP_PASSPHRASE`, `FACTORY_AGENT_TOKEN`, `FACTORY_INTAKE_TOKEN` and `FACTORY_INTAKE_URL`. The GitHub App needs **Actions: read and write**, and the tool needs `GITHUB_APP_INSTALLATION_ID`.
+- **The Cloudflare token, least privilege.** Scope it to the one account. Grant **Workers**: Metadata Read, Content Read and Edit, and **Secrets Store**: Edit. Edit can update the Workers that exist but can't create or delete them. Secrets Store Edit is needed because Alchemy reads the state store's access token through a short-lived preview Worker bound to a Secrets Store secret: with Read only, the deploy fails with "Failed to create edge preview session". Leave Workers Admin off. If the stack ever adds a Worker, the deploy fails and says so; widen the token then.
 
 ### The sandbox
 
