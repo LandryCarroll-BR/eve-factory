@@ -78,7 +78,7 @@ describe("factoryApproval", () => {
       expect(bash(person, 'gh pr create --draft --title "x" --body "y"')).toBe("user-approval")
     })
 
-    it.each(["alchemy.run.ts", ".github/workflows/ci.yml", ".env.local", "agent/agent.ts"])(
+    it.each(["alchemy.run.ts", "stages.ts", ".github/workflows/ci.yml", ".env.local", "agent/agent.ts"])(
       "asks before editing %s",
       (path) => {
         expect(decide(person, "write_file", { path })).toBe("user-approval")

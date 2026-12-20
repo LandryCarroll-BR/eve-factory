@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest"
+import { appUrl } from "../../stages.ts"
 import {
+  APP_URL,
   approvalPrompt,
   changedFiles,
   ciState,
@@ -14,6 +16,12 @@ import {
 } from "../../agent/lib/deploy.ts"
 
 const SHA = "0123456789abcdef0123456789abcdef01234567"
+
+describe("APP_URL", () => {
+  it("is prod's app URL from stages.ts", () => {
+    expect(APP_URL).toBe(appUrl("prod"))
+  })
+})
 
 describe("refProblem", () => {
   it.each(["main", "factory/feat-wall-angle"])("allows %s", (ref) => {

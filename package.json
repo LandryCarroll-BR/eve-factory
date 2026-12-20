@@ -14,6 +14,7 @@
     "plan": "alchemy plan",
     "deploy": "alchemy deploy --stage prod --env-file .env.local",
     "destroy": "alchemy destroy --stage prod --env-file .env.local",
+    "urls": "bun scripts/urls.ts",
     "agent:dev": "eve dev",
     "agent:ask": "eve remote connect --url http://127.0.0.1:2000 --print",
     "agent:build": "eve build",

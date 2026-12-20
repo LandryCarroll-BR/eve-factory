@@ -11,12 +11,12 @@ Not wired yet. This records what's decided and the facts behind it.
   - Source: `node_modules/eve/docs/reference/_parts/typescript-api/provider-models.md`.
 - **Infra is on Cloudflare, deployed by Alchemy,** using the `default` Alchemy profile (Cloudflare OAuth).
 - **Deployed (2026-12-18):** stage `prod`, with `bun run deploy`, which runs `alchemy deploy --stage prod --env-file .env.local`.
-  - App: https://eve-factory-climbingapp-prod-dr355xe65jjtduy2.carroll-landry.workers.dev. It serves the UI and forwards `/api` to the Climbing Worker.
+  - App: https://climb-log.carroll-landry.workers.dev (since 2026-12-20; it was `eve-factory-climbingapp-prod-dr355xe65jjtduy2…` before). It serves the UI and forwards `/api` to the Climbing Worker.
   - Api: https://eve-factory-climbingworker-prod-vl6bozqd2fnxwemf.carroll-landry.workers.dev.
 
 ## Decided: shared Alchemy state (2026-12-19)
 
-- **Stage `prod` keeps its state on Cloudflare,** in `Cloudflare.state()` with the account pinned. Every other stage, including `alchemy dev` and the factory's `verify` plan, stays in local state in `.alchemy/`. `alchemy.run.ts` picks the store from the `Stage`.
+- **Stage `prod` keeps its state on Cloudflare,** in `Cloudflare.state()` with the account pinned. So do the PR previews (`pr-<N>`, since 2026-12-20), so their later workflow runs can update and destroy them. Every other stage, including `alchemy dev` and the factory's `verify` plan, stays in local state in `.alchemy/`. `alchemy.run.ts` picks the store from the `Stage`.
 - **The store is the account's shared `alchemy-state-store` Worker,** upgraded in place from v8 to v9 with `alchemy state bootstrap`. Other projects in the account that use it need an Alchemy version that speaks v9.
 - **How it moved:** `alchemy state migrate` moves stages only into AWS stores. So the six `eve-factory/prod` records and the stack output were copied from the local store with `Alchemist.State.store` (`list`, `get`, `set`, `setOutput`), then `alchemy plan --stage prod` showed no changes. The local copy in `.alchemy/state/eve-factory/prod/` is stale now. Don't deploy from it.
 
@@ -57,6 +57,14 @@ Not wired yet. This records what's decided and the facts behind it.
 - **One approval,** the tool's `ctx.ask`. The `production` environment has no required reviewers. It only holds the secrets and limits deploys to `main` and `factory/*`.
 - **`main` or a `factory/*` branch,** with CI's `check` green. A branch that changes `.github/` can't deploy.
 - See `docs/factory.md` → Deploys.
+
+## Decided: one app URL, PR previews, deploy on merge (2026-12-20)
+
+- **One short URL for the app, kept for good:** https://climb-log.carroll-landry.workers.dev, so a phone can save it to the Home Screen. `stages.ts` gives the app Worker a fixed name (`climb-log`) instead of Alchemy's derived, hashed name. We chose this over a custom domain, which would need a zone in the account. Renaming replaced the app Worker once. It holds no state, so the cost was a new sign-in and saving the icon again. The Climbing Worker keeps its derived name, because its script holds the Durable Objects.
+- **Deploy on merge.** `deploy.yml` also runs when CI passes on a push to `main`, and deploys the commit CI checked (`workflow_run.head_sha`). `workflow_dispatch` stays for the factory's deploy station and for manual runs.
+- **A preview per PR.** `preview.yml` deploys each PR to `main` from this repository (forks are skipped) as stage `pr-<N>`. Each is a full copy of the stack with its own Workers and empty Durable Object data, at `climb-log-pr-<N>`. The URL shows on the PR as "View deployment" and in a comment the workflow keeps up to date. Closing the PR destroys the stage. Cloudflare's Worker Previews (`preview.of`) are a private beta, so we use plain stages.
+- **Preview secrets are not prod's.** The `preview` environment has its own passphrase and agent token, and no feedback intake. A PR can change the workflow it runs, so prod's secrets stay where only `main` and `factory/*` reach them.
+- **Finding the URLs:** `bun run urls`, the PR comment, the job summaries, and the repo's Environments page.
 
 ## How they connect (planned)
 

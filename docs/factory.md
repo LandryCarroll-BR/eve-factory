@@ -110,7 +110,7 @@ Two schedules run on Mondays, UTC. On Vercel each is a Vercel schedule (`eve.dep
 
 ### Deploys
 
-Production deploys go through the `deploy` tool (`agent/tools/deploy.ts`), a workflow tool on the orchestrator. The stations never get it:
+Merging a PR to `main` deploys prod by itself: `deploy.yml` runs when CI passes on the push. Every PR to `main` also gets its own preview stage, from `preview.yml` (see `docs/integration.md`). The factory's own production deploys go through the `deploy` tool (`agent/tools/deploy.ts`), a workflow tool on the orchestrator. The stations never get it:
 
 ```
 person: "deploy main" ─▶ deploy tool: branch → sha, CI `check` green?, compare with the last deploy
@@ -119,12 +119,12 @@ person: "deploy main" ─▶ deploy tool: branch → sha, CI `check` green?, com
 ```
 
 - **Secrets never reach the agent.** `alchemy deploy --stage prod` runs in GitHub Actions. The Cloudflare token and the app's secrets live in the `production` environment, which allows only `main` and `factory/*` branches. The tool only dispatches the workflow and reads its runs, as the App. The sandbox, the model and Vercel see none of these secrets.
-- **What it deploys.** `main`, or a `factory/*` branch to try a change before merging. Either way, CI's `check` job must be green on the commit (`agent/lib/deploy.ts`). A branch that changes anything under `.github/` is refused, because the deploy would run that branch's own copy of the workflow with production secrets. A deployed branch stays live until the next deploy of `main` replaces it.
+- **What it deploys.** `main`, or a `factory/*` branch to try a change before merging. Either way, CI's `check` job must be green on the commit (`agent/lib/deploy.ts`). A branch that changes anything under `.github/` is refused, because the deploy would run that branch's own copy of the workflow with production secrets. A deployed branch stays live until the next deploy of `main` replaces it, and every merge to `main` now deploys.
 - **One gate.** `ctx.ask` shows the ref, the commit, the commits since the last successful deploy, and any infra, CI or agent files that changed. Only **Deploy** goes ahead. The approval policy refuses the tool on unattended runs, and bash still can't deploy at all.
 - **After the deploy.** The workflow's last step, `scripts/smoke-deploy.ts`, checks that the app answers and that the agent token reads the dashboard over MCP. The orchestrator then reads the dashboard itself through the `climb` connection, and replies with the run's URL.
 - **Shared state.** Stage `prod` keeps its Alchemy state in the account's Cloudflare state store, so a laptop `bun run deploy` and the workflow see the same state. `concurrency: production` runs one deploy at a time.
 - **Setup.** `production` environment secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `APP_PASSPHRASE`, `FACTORY_AGENT_TOKEN`, `FACTORY_INTAKE_TOKEN` and `FACTORY_INTAKE_URL`. The GitHub App needs **Actions: read and write**, and the tool needs `GITHUB_APP_INSTALLATION_ID`.
-- **The Cloudflare token, least privilege.** Scope it to the one account. Grant **Workers**: Metadata Read, Content Read and Edit, and **Secrets Store**: Edit. Edit can update the Workers that exist but can't create or delete them. Secrets Store Edit is needed because Alchemy reads the state store's access token through a short-lived preview Worker bound to a Secrets Store secret: with Read only, the deploy fails with "Failed to create edge preview session". Leave Workers Admin off. If the stack ever adds a Worker, the deploy fails and says so; widen the token then.
+- **The Cloudflare token, least privilege.** Scope it to the one account. Grant **Workers**: Metadata Read, Content Read and Edit, and **Secrets Store**: Edit. Edit can update the Workers that exist but can't create or delete them. Secrets Store Edit is needed because Alchemy reads the state store's access token through a short-lived preview Worker bound to a Secrets Store secret: with Read only, the deploy fails with "Failed to create edge preview session". Leave Workers Admin off. If the stack ever adds a Worker, the deploy fails and says so; widen the token then. Renaming the app Worker to `climb-log` (2026-12-20) creates one Worker and deletes another, and so does every PR preview (the `preview` environment's token).
 
 ### The sandbox
 
@@ -148,7 +148,7 @@ person: "deploy main" ─▶ deploy tool: branch → sha, CI `check` green?, com
 | `bash` running `bun run verify` (the `verify` tool's `domain` step runs it when needed) | denied | denied |
 | `bash` running `gh pr ready`, `gh issue/pr close` | ask every time | denied |
 | `bash` running `gh pr create` | ask once per session | allowed with `--draft`, otherwise denied |
-| `write_file` / `edit_file` on `alchemy.run.ts`, `.github/`, `.env*`, `agent/` | ask | denied |
+| `write_file` / `edit_file` on `alchemy.run.ts`, `stages.ts`, `.github/`, `.env*`, `agent/` | ask | denied |
 | `deploy` (the deploy station) | allowed; the tool asks to approve the commit | denied |
 
 `agent/lib/trust.ts` decides who a turn runs as. The channel decides this from the signed webhook, never from text the model reads:
