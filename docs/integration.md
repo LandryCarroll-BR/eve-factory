@@ -39,11 +39,12 @@ Not wired yet. This records what's decided and the facts behind it.
 - **Not used yet:** `decide` and `auto()` approvals, and eval judges. Their default models go through the AI Gateway.
 - See `docs/factory.md` for the capability map, what we took from Vercel's factory template, and the roadmap.
 
-## How the agent could reach the app (planned)
+## Decided: how the agent reaches the app (2026-12-19)
 
-- `Actor` already has `Agent` and `System` cases, and every command and view authorizes through `mayActFor`. A signed-in agent may act on any climber's data.
-- Give an EVE tool a session token for an `Agent` actor, issued by a new server route guarded by a separate secret. The tool can then call the `ClimberApi` over `Domain.protocolHttp`.
-- An alternative is `DomainAi.toMcp(ClimberApi, ...)` from `@alchemy.run/domain/Ai`, exposed as an MCP endpoint on the Worker.
+- **MCP on the Worker.** The Climbing Worker serves `DomainAi.toMcp(ClimberApi)` at `/mcp`. It uses `McpServer.layerHttpRequestScoped` and protocol `2026-07-28`, which a Worker needs. `agent/connections/climb.ts` connects eve to it.
+- **A separate secret.** The connection sends `FACTORY_AGENT_TOKEN` as a Bearer token. `SignedInLive` maps it to `Agent("climb-factory")`. The stack binds the token to the Worker as a secret, and it is a Vercel env var for the agent, with `CLIMB_MCP_URL`.
+- **Reads only:** `ClimberDashboard.get` and `ClimbSessionDetail.get`. Commands stay off MCP, so the factory can't change the climber's data.
+- **The Worker's own URL** serves `/mcp`. The app's Worker forwards only `/api`.
 
 ## How they connect (planned)
 

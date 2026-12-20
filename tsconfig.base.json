@@ -27,7 +27,8 @@
           "effect/socket",
           "effect/ui",
           "effect/reactivity",
-          "effect/observability"
+          "effect/observability",
+          "effect/ai"
         ],
         "allowedExperimentalApis": [
           "effect/ui"
