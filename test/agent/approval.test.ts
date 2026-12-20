@@ -128,6 +128,20 @@ describe("trust", () => {
     expect(intakeIssueNumber(person)).toBeNull()
   })
 
+  it("treats a scheduled run (the app's own identity) as unattended", () => {
+    const schedule: SessionAuthContext = {
+      attributes: {},
+      authenticator: "app",
+      principalId: "eve:app",
+      principalType: "runtime",
+    }
+    expect(isAutonomous(schedule)).toBe(true)
+    expect(intakeIssueNumber(schedule)).toBeNull()
+    expect(kind(bash(schedule, "gh pr ready 12"))).toBe("denied")
+    expect(kind(bash(schedule, "gh pr create --draft --title x --body y"))).toBe("approved")
+    expect(kind(decide(schedule, "brain__save_memory", { content: "x" }))).toBe("denied")
+  })
+
   it("marks trusted callers", () => {
     expect(isTrusted(stampTrusted(person))).toBe(true)
     expect(isTrusted(person)).toBe(false)
