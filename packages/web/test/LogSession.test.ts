@@ -16,7 +16,7 @@ import { Component, Router } from "effect/ui"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { TestHost } from "effect/ui/testing"
 import { expect } from "vitest"
-import { App, AppRoute } from "../src/App.ts"
+import { App, AppRoute, appRouterOptions } from "../src/App.ts"
 import { ClimbingUI } from "../src/Climbing.ts"
 import { LogSession } from "../src/LogSession.ts"
 
@@ -32,8 +32,9 @@ const Client = ClimberApi.layerClientInProcess.pipe(
 
 const sessionId = ClimbSessionId.make("s-1")
 
-const appLayers = (history = Router.memoryHistory()) =>
-  Layer.mergeAll(Client, TestHost.layer(), FetchHttpClient.layer, Router.memory({ routes: AppRoute, history }))
+const testLayers = Layer.mergeAll(Client, TestHost.layer(), FetchHttpClient.layer)
+const router = (history = Router.memoryHistory()) => Router.memory({ ...appRouterOptions, history })
+const appLayers = (history?: ReturnType<typeof Router.memoryHistory>) => Layer.merge(testLayers, router(history))
 
 const climberId = ClimberId.make("me")
 const mountApp = (today = "2027-01-05") => Effect.gen(function* () {
@@ -69,7 +70,7 @@ for (const [url, tab, content] of [
     })
     return Effect.gen(function* () {
       yield* check.pipe(Effect.scoped, Effect.provide(appLayers(history)))
-      yield* check.pipe(Effect.scoped, Effect.provide(appLayers(Router.memoryHistory(history.current().url))))
+      yield* check.pipe(Effect.scoped, Effect.provide(appLayers(history)))
     })
   })
 }
@@ -98,23 +99,31 @@ it.live("pushes one entry per section change and follows Back and Forward", () =
 it.live("refreshing Log shows the underlying section and leaves the session resumable from Today", () => {
   const history = Router.memoryHistory("/plan")
   return Effect.gen(function* () {
-    yield* Effect.scoped(Effect.gen(function* () {
+    yield* Effect.gen(function* () {
       const { click, section } = yield* mountApp()
       yield* click("Just log a session")
       yield* section("Log")
-    }))
-    const { play, click, section } = yield* mountApp()
-    yield* section("Plan")
-    yield* play.expect(HtmlLocator.role("button", { name: "Log" })).toHaveCount(0)
-    yield* click("Today")
-    yield* click("Resume")
-    yield* section("Log")
-    yield* click("Delete session")
-    history.go(-1)
-    yield* section("Plan")
-    yield* click("Log")
-    yield* play.expect(HtmlLocator.role("button", { name: "Confirm delete" })).toHaveCount(0)
-  }).pipe(Effect.scoped, Effect.provide(appLayers(history)))
+      yield* click("Today")
+      yield* section("Today")
+      history.go(-1)
+      yield* section("Plan")
+    }).pipe(Effect.scoped, Effect.provide(router(history)))
+
+    // A fresh router reads the same Plan entry, including any saved model.
+    yield* Effect.gen(function* () {
+      const { play, click, section } = yield* mountApp()
+      yield* section("Plan")
+      yield* play.expect(HtmlLocator.role("button", { name: "Log" })).toHaveCount(0)
+      yield* click("Today")
+      yield* click("Resume")
+      yield* section("Log")
+      yield* click("Delete session")
+      history.go(-1)
+      yield* section("Plan")
+      yield* click("Log")
+      yield* play.expect(HtmlLocator.role("button", { name: "Confirm delete" })).toHaveCount(0)
+    }).pipe(Effect.scoped, Effect.provide(router(history)))
+  }).pipe(Effect.provide(testLayers))
 })
 
 for (const finish of [true, false]) {
@@ -208,5 +217,5 @@ it.live("logs a problem, and the session list shows it", () =>
     yield* play.expect(HtmlLocator.role("list", { name: "Logged problems" })).toHaveText(/V5\s*Sent\s*3 tries · Crimp/)
     // Ready for the next problem: same grade, back to a flash.
     yield* play.expect(HtmlLocator.role("button", { name: "Log V5 flash" })).toHaveText("Log V5 flash")
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(Client, TestHost.layer(), FetchHttpClient.layer))),
+  }).pipe(Effect.scoped, Effect.provide(testLayers)),
 )

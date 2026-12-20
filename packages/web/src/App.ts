@@ -24,6 +24,9 @@ export const AppRoute = Route.union({
   NotFound: Route.make("/*"),
 })
 
+// History owns the section URL, never a snapshot of Log or its session ID.
+export const appRouterOptions = { routes: AppRoute, restore: false } as const
+
 const section = (route: typeof AppRoute.Type) => route._tag === "NotFound" ? "Today" : route._tag
 const navigate = (tab: Exclude<Tab, "Log">) => Router.push(AppRoute, AppRoute[tab]()).pipe(Command.asNoop)
 

@@ -9,7 +9,7 @@ import * as Layer from "effect/Layer"
 import * as Socket from "effect/socket/Socket"
 import { Component, Router } from "effect/ui"
 import { BrowserHost, BrowserRouter } from "effect/ui/html"
-import { App, AppRoute } from "./App.ts"
+import { App, AppRoute, appRouterOptions } from "./App.ts"
 import { ClimbingUI } from "./Climbing.ts"
 import { localToday } from "./format.ts"
 import { SignIn } from "./SignIn.ts"
@@ -46,7 +46,7 @@ const Main = Layer.unwrap(
         Effect.map(({ route }) => ({ route, climberId: CLIMBER, seed: crypto.randomUUID(), today: localToday(new Date()) })),
       ),
       root,
-    ).pipe(Layer.provide([Connection, BrowserRouter.layerHash({ routes: AppRoute })]))
+    ).pipe(Layer.provide([Connection, BrowserRouter.layerHash(appRouterOptions)]))
   }),
 ).pipe(Layer.provide(FetchHttpClient.layer))
 
