@@ -14,6 +14,7 @@ import {
   issueLabels,
   listIssueComments,
 } from "../lib/intake"
+import { FEEDBACK_LABEL } from "../lib/feedback"
 import { isTrustedAssociation, mentionsBot, stampAutonomous, stampTrusted } from "../lib/trust"
 
 // GitHub intake, through a self-managed GitHub App (GITHUB_APP_ID,
@@ -47,12 +48,18 @@ export default githubChannel({
     // start two runs for one issue. The hook sees only the issue, not which
     // label was added, so adding another label to a `factory` issue dispatches
     // again.
-    const labelled = issueLabels(issue.raw).includes(FACTORY_LABEL)
-    return issue.action === "labeled" && labelled
+    const labels = issueLabels(issue.raw)
+    return issue.action === "labeled" && labels.includes(FACTORY_LABEL)
       ? {
           auth: stampAutonomous(defaultGitHubAuth(ctx), issue.issueNumber),
           context: [
             `Issue #${issue.issueNumber} was labelled \`factory\`. This run is unattended: nobody can answer approvals. Plan it, implement it on a factory/ branch, run verify until it passes, and open a draft pull request that closes the issue.`,
+            // Filed by agent/channels/feedback.ts from the app's feedback form.
+            ...(labels.includes(FEEDBACK_LABEL)
+              ? [
+                  `This issue is in-app feedback from the climber, quoted in its body. Triage it first: if it isn't a clear change to Climb Log (a question, too vague to act on, or a duplicate of an open issue or PR), reply saying what you need or why (the reply is posted on the issue), and run no pipeline.`,
+                ]
+              : []),
           ],
         }
       : null

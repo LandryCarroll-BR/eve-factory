@@ -3,11 +3,13 @@ import * as DomainCloudflare from "@alchemy.run/domain/Cloudflare"
 import { ClimberApi } from "@climb/domain/ClimberApi.api"
 import { Climbing, ClimbingHandlers } from "@climb/domain/Climbing.model"
 import * as Effect from "effect/Effect"
+import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as HttpRouter from "effect/http/HttpRouter"
 import { HttpServerRequest } from "effect/http/HttpServerRequest"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as Layer from "effect/Layer"
 import { ClimbingMcp } from "./ClimbingMcp.ts"
+import { FactoryIntake, FactoryIntakeLive, feedbackRoute } from "./Feedback.ts"
 import {
   AgentTokenLive,
   Passphrase,
@@ -24,7 +26,7 @@ import {
  * `Domain.InMemory` and nothing else changes.
  */
 const ClimbingLive = SignedInLive.pipe(
-  Layer.provideMerge(Layer.mergeAll(SessionKeyLive, PassphraseLive, AgentTokenLive)),
+  Layer.provideMerge(Layer.mergeAll(SessionKeyLive, PassphraseLive, AgentTokenLive, FactoryIntakeLive)),
   Layer.provideMerge(Climbing.layer(ClimbingHandlers)),
   Layer.provide(DomainCloudflare.layerDurableObjects()),
 )
@@ -36,6 +38,7 @@ export default class ClimbingWorker extends Cloudflare.Worker<ClimbingWorker>()(
     const api = yield* ClimberApi
     const sessionKey = yield* SessionKey
     const passphrase = yield* Passphrase
+    const intake = yield* FactoryIntake
     // The Api's reads over MCP, for the software factory (ClimbingMcp.ts).
     const mcp = yield* HttpRouter.toHttpEffect(ClimbingMcp).pipe(Effect.orDie)
     return {
@@ -48,6 +51,14 @@ export default class ClimbingWorker extends Cloudflare.Worker<ClimbingWorker>()(
           return yield* sessionRoute.pipe(
             Effect.provideService(SessionKey, sessionKey),
             Effect.provideService(Passphrase, passphrase),
+          )
+        }
+        // In-app feedback, sent on to the software factory (Feedback.ts).
+        if (path === "/api/feedback") {
+          return yield* feedbackRoute.pipe(
+            Effect.provideService(SessionKey, sessionKey),
+            Effect.provideService(FactoryIntake, intake),
+            Effect.provide(FetchHttpClient.layer),
           )
         }
         if (path.startsWith("/api")) return yield* api.fetch
