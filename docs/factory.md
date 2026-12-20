@@ -14,7 +14,7 @@ It was written on 2026-12-18. Sources: `node_modules/eve/docs/` (especially `pat
 ## Today (stage 3, done)
 
 ```
-request (eve dev TUI, agent:ask, GitHub)
+request (eve dev TUI, agent:ask, GitHub, in-app feedback → issue)
    │
    ▼
 agent/  orchestrator: understand → run_pipeline → draft PR. It writes no code.
@@ -35,6 +35,7 @@ agent/  orchestrator: understand → run_pipeline → draft PR. It writes no cod
    ├─ instrumentation/     OTel, content recorded for every session
    ├─ tools/verify.ts      typecheck → test → alchemy plan; failures trimmed
    ├─ channels/github.ts   GitHub intake (self-managed App); own PR checkout
+   ├─ channels/feedback.ts in-app feedback → a `factory` issue (code only)
    ├─ lib/checkout.ts      puts a PR's head in the sandbox without touching egress
    └─ sandbox.ts           Docker, eve-git image + Bun, repo checked out at /workspace
 ```
@@ -80,6 +81,22 @@ The Climbing Worker serves the Api's reads over MCP at `/mcp` (`packages/server/
 - **Every MCP call goes through the Api's own `SignedIn` middleware,** because `toMcp` forwards the request's headers. The route needs no auth of its own.
 - **Only when configured.** With no `CLIMB_MCP_URL` or token, the connection doesn't exist (`defineDynamic` returns `null`), so `eve dev` and CI discovery work without them.
 - **Stations don't get it.** Only the orchestrator uses it. Tool results are data, not instructions.
+
+### In-app feedback
+
+Climb Log has a **Send feedback** form at the bottom of each tab (`packages/web/src/Feedback.ts`). A note sent from it becomes a GitHub issue that the factory works on:
+
+```
+app ─POST /api/feedback (climber session)─▶ Climbing Worker (packages/server/src/Feedback.ts)
+    ─POST /eve/v1/feedback (Bearer FACTORY_INTAKE_TOKEN)─▶ agent/channels/feedback.ts
+    ─as the GitHub App: issue labelled `factory` + `feedback`─▶ onIssue ─▶ unattended run
+```
+
+- **Only the climber files feedback.** The Worker's route needs a signed climber session. The agent token isn't a session, so the factory can't file work to itself.
+- **The channel runs no model.** `agent/channels/feedback.ts` checks the Bearer token in constant time, validates `{ text (1–2000 characters), tab? }`, and creates the issue as the App (`callGitHubApi`). The text is quoted in the issue body and ends with `<!-- climb-factory:feedback -->` (`agent/lib/feedback.ts`). The `labeled` webhook then starts the run like any `factory` issue. eve skips its own App's comments, but not its issue events.
+- **Triage happens in the run.** For an issue labelled `feedback`, `onIssue` adds a note: if the request isn't a clear change (a question, too vague, or a duplicate), reply on the issue and run no pipeline.
+- **Feedback is public.** The repository is public, so the issue is too. The form says so.
+- **Setup.** `FACTORY_INTAKE_TOKEN` (at least 32 characters) goes on Vercel and in `.env.local`. `FACTORY_INTAKE_URL` (the agent's URL plus `/eve/v1/feedback`) goes in `.env.local`. The stack binds both to the Climbing Worker when they are set. Without them, the form says feedback isn't set up. The channel also needs `GITHUB_APP_INSTALLATION_ID`, and the repository needs a `feedback` label.
 
 ### Schedules
 
@@ -211,7 +228,7 @@ The evals live in `evals/` and run with `bun run agent:eval`. They need `eve dev
 | Memory (`defineMemory`, `fileMemory`) | `memory/` | The repo brain ([The repo brain](#the-repo-brain)). Written by the orchestrator on attended runs, passed to stations as context | **3, done** |
 | Schedules (static and dynamic) | `schedules.mdx`, `dynamic-schedules.mdx` | Weekly dependency and `@effect/tsgo`/TypeScript sweep; stale-PR reminders ([Schedules](#schedules)) | **4, done** |
 | Connections (MCP and OpenAPI) | `connections/` | `DomainAi.toMcp(ClimberApi)` on the Worker, reads only, as the `climb-factory` agent ([The deployed app](#the-deployed-app-mcp)) | **4, done** |
-| Custom channel (`defineChannel`) | `channels/custom.mdx` | HTTP intake, so the Climb Log app or a Worker can file work, such as in-app feedback | 4 |
+| Custom channel (`defineChannel`) | `channels/custom.mdx` | In-app feedback, filed as a `factory` issue ([In-app feedback](#in-app-feedback)) | **4, done** |
 | Linear and Slack channels, Board | `channels/` | More ways in, and a shared queue once there are several workers | when needed |
 | OTel and Agent Runs | `observability/` | `agent/instrumentation/otel.ts` records content for every session. eve's default leaves spans empty for private sessions | **done** |
 | Self-improvement | `extensions/self-improvement.md` | Learn from failed tool calls | later |
@@ -265,7 +282,7 @@ The reviewer can send work back to the implementer at most twice. Then the orche
 3. **Station pipeline.** Done: the analyst, the implementer and the reviewer (on a different OpenAI model), run by one `run_pipeline` workflow tool, with typed outputs, a review loop of at most 2 rounds, and a pipeline eval that pushes and deletes a scratch branch. The repo brain and the CI-fix limit (two attempts per PR) are done too.
 4. **Reach the app.**
    - MCP to the deployed `ClimberApi` for end-to-end checks. Done: reads only, as an `Agent` actor with `FACTORY_AGENT_TOKEN`.
-   - A custom intake route.
+   - A custom intake route. Done: in-app feedback becomes a `factory` issue.
    - Schedules for dependency and compatibility sweeps. Done: `dependency-sweep` and `stale-prs`.
    - A deploy station behind approval.
 

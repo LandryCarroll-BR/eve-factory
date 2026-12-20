@@ -148,6 +148,19 @@ const sessionOf = Effect.fn(function* (headers: Headers.Headers) {
 })
 
 /**
+ * The climber a request's session names, if it carries a valid one. Only a
+ * signed session counts: the agent token is not a session, so the factory
+ * never passes. For routes outside the Api, such as `/api/feedback`.
+ */
+export const climberOf = Effect.fn(function* (headers: Headers.Headers) {
+  const session = yield* sessionOf(headers)
+  return Option.filter(
+    Option.map(session, (claims) => claims.actor),
+    (actor): actor is Extract<Actor, { _tag: "Climber" }> => actor._tag === "Climber",
+  )
+})
+
+/**
  * The {@link SignedIn} middleware: provides the request's actor, or fails with
  * Unauthorized. A Bearer that matches the agent token acts as
  * {@link FACTORY_AGENT}. Otherwise the verdict holds until the session

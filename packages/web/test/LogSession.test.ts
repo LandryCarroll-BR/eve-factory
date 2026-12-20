@@ -10,6 +10,7 @@ import { CurrentActor } from "@climb/domain/CurrentActor.context"
 import { SignedIn } from "@climb/domain/SignedIn.middleware"
 import { it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
+import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as Layer from "effect/Layer"
 import { Component } from "effect/ui"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
@@ -49,7 +50,7 @@ for (const finished of [false, true]) {
       yield* click("Confirm delete")
       yield* play.expect(HtmlLocator.role("main")).toHaveText(finished ? /Finish a session to see/ : /Just log a session/)
       yield* play.expect(HtmlLocator.role("status")).toHaveText("Session deleted.")
-    }).pipe(Effect.scoped, Effect.provide(Layer.merge(Client, TestHost.layer()))),
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(Client, TestHost.layer(), FetchHttpClient.layer))),
   )
 }
 
@@ -74,7 +75,7 @@ for (const grade of [null, "V10"] as const) {
       )
       yield* play.click(HtmlLocator.role("button", { name: "Progress" }))
       yield* play.expect(HtmlLocator.role("main")).toHaveText(grade === null ? /—\s*hardest/ : /V10\s*hardest/)
-    }).pipe(Effect.scoped, Effect.provide(Layer.merge(Client, TestHost.layer()))),
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(Client, TestHost.layer(), FetchHttpClient.layer))),
   )
 }
 
@@ -96,5 +97,5 @@ it.live("logs a problem, and the session list shows it", () =>
     yield* play.expect(HtmlLocator.role("list", { name: "Logged problems" })).toHaveText(/V5\s*Sent\s*3 tries · Crimp/)
     // Ready for the next problem: same grade, back to a flash.
     yield* play.expect(HtmlLocator.role("button", { name: "Log V5 flash" })).toHaveText("Log V5 flash")
-  }).pipe(Effect.scoped, Effect.provide(Layer.merge(Client, TestHost.layer()))),
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(Client, TestHost.layer(), FetchHttpClient.layer))),
 )

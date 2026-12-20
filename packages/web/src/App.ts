@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema"
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { ClimbingUI } from "./Climbing.ts"
+import { Feedback } from "./Feedback.ts"
 import { describeFailure, phaseClass, shortDate, shortDay, workoutTitle } from "./format.ts"
 import { LogSession } from "./LogSession.ts"
 import { Setup } from "./Setup.ts"
@@ -386,6 +387,7 @@ export const App = Html.component({
         model.error !== null && h.p.attr("role", "alert").children(model.error),
         content,
         model.tab === "Log" && model.session !== null && deleteSession(h, model, model.session),
+        Feedback(h, { props: { tab: model.tab } }),
       ),
       h.nav.class("tabs").attr("aria-label", "Sections").children(
         ...tabs.map((tab) =>
