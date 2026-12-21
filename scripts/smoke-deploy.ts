@@ -1,7 +1,7 @@
-// After a deploy (.github/workflows/deploy.yml): the app answers, and the
-// Climbing Worker's MCP endpoint serves the dashboard read to the factory's
-// agent token. Exits non-zero otherwise. Retries for a minute while the new
-// Workers roll out.
+// After a deploy (.github/workflows/deploy.yml): the app answers, Better Auth
+// answers under /api/auth, and the Climbing Worker's MCP endpoint serves the
+// dashboard read to the factory's agent token. Exits non-zero otherwise.
+// Retries for a minute while the new Workers roll out.
 //
 //   CLIMB_MCP_URL=… FACTORY_AGENT_TOKEN=… bun scripts/smoke-deploy.ts
 import { APP_URL } from "../agent/lib/deploy"
@@ -20,6 +20,18 @@ const checkApp = async (): Promise<void> => {
   const response = await fetch(APP_URL, { redirect: "follow" })
   if (!response.ok) throw new Error(`${APP_URL} answered ${response.status}`)
 }
+
+// Better Auth's health route: its routes are mounted, through the app Worker,
+// on a Climbing Worker that started with its D1 binding.
+const checkAuth = async (): Promise<void> => {
+  const url = new URL("/api/auth/ok", APP_URL)
+  const response = await fetch(url)
+  if (response.status !== 200) throw new Error(`${url} answered ${response.status}`)
+}
+
+// A climber id that no account has. Its dashboard reads as null, which still
+// shows the agent token works.
+const NO_CLIMBER = "smoke-check"
 
 // A stateless MCP call (protocol 2026-07-28): the version and the method go in
 // headers and in the request's _meta, as effect/ai's server requires.
@@ -40,7 +52,7 @@ const checkMcp = async (): Promise<void> => {
       method: "tools/call",
       params: {
         name: DASHBOARD,
-        arguments: { key: "me" },
+        arguments: { key: NO_CLIMBER },
         _meta: {
           "io.modelcontextprotocol/protocolVersion": PROTOCOL,
           "io.modelcontextprotocol/clientCapabilities": {},
@@ -64,8 +76,9 @@ const attempts = 6
 for (let attempt = 1; ; attempt++) {
   try {
     await checkApp()
+    await checkAuth()
     await checkMcp()
-    console.log(`Smoke check passed: ${APP_URL} answers, and the MCP dashboard read works with the agent token.`)
+    console.log(`Smoke check passed: ${APP_URL} answers, Better Auth is up, and the MCP dashboard read works with the agent token.`)
     break
   } catch (error) {
     if (attempt >= attempts) {

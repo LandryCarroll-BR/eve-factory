@@ -21,4 +21,4 @@ Effect UI is new, and your training data barely covers it. Read the guides befor
 2. If the data isn't in a view yet, change the domain first (the `domain-feature` skill).
 3. Follow the patterns already in the file you're editing. Write a Play test in `packages/web/test/`, modelled on `LogSession.test.ts`.
 4. Design for a phone at the gym: one-thumb input, large targets, and few steps to log a problem.
-5. Run `verify`. `bun run dev` needs a passphrase and a browser, so it isn't part of `verify`. In your `notes`, say which screens a person should check by hand; they go in the PR description.
+5. Run `verify`. `bun run dev` needs an account and a browser, so it isn't part of `verify`. In your `notes`, say which screens a person should check by hand; they go in the PR description.

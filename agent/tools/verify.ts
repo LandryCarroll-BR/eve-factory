@@ -9,8 +9,8 @@ const STEPS = [
   { step: "typecheck", command: "bun run typecheck" },
   { step: "test", command: "bun run test" },
   // Plans the Alchemy stack: no Cloudflare credentials, no deploy. `plan` only
-  // needs a passphrase to be set.
-  { step: "plan", command: "APP_PASSPHRASE=factory-verify FACTORY_AGENT_TOKEN=factory-verify-agent-token-0123456789abcdef bun run plan" },
+  // needs the agent token to be set.
+  { step: "plan", command: "FACTORY_AGENT_TOKEN=factory-verify-agent-token-0123456789abcdef bun run plan" },
   // The domain rules check (Alchemy Domain Verify, about a minute). It runs
   // only when the change touches packages/domain, or when asked for. The
   // sandbox isn't CI, so it writes new rules into the lock file for the change

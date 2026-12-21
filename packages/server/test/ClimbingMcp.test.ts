@@ -8,7 +8,8 @@ import * as HttpRouter from "effect/http/HttpRouter"
 import * as Layer from "effect/Layer"
 import * as Redacted from "effect/Redacted"
 import { ClimbingMcp } from "../src/ClimbingMcp.ts"
-import { AgentToken, SessionKey, SignedInLive } from "../src/Session.ts"
+import { Auth } from "../src/Auth.ts"
+import { AgentToken, SignedInLive } from "../src/Session.ts"
 
 const AGENT_TOKEN = "an-agent-token-an-agent-token-an-agent-token"
 
@@ -18,7 +19,8 @@ const World = SignedInLive.pipe(
   Layer.provideMerge(Climbing.layer(ClimbingHandlers).pipe(Layer.provide(Domain.InMemory))),
   Layer.provideMerge(
     Layer.mergeAll(
-      Layer.succeed(SessionKey, Effect.succeed(Redacted.make("a-test-session-key-a-test-session-key"))),
+      // The factory never has an account session: only its token counts here.
+      Layer.succeed(Auth, { fetch: Effect.die("no auth routes"), getSession: () => Effect.succeed(null) }),
       Layer.succeed(AgentToken, Redacted.make(AGENT_TOKEN)),
     ),
   ),

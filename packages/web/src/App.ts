@@ -4,12 +4,14 @@ import { ClimbSessionId } from "@climb/domain/ClimbSession/ClimbSession.id"
 import { PlannedWorkout } from "@climb/domain/ClimbSession/PlannedWorkout"
 import { type Grade, gradeIndex, hardest } from "@climb/domain/Grade"
 import { type Cycle, dayOf, type Week, WORKOUTS, weekOn } from "@climb/domain/Training/Periodization"
+import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as AsyncResult from "effect/reactivity/AsyncResult"
 import * as Schema from "effect/Schema"
-import { Command, Route, Router, UiSchema } from "effect/ui"
+import { Command, Component, Route, Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Button } from "effect/ui/kit"
+import { AuthClient } from "./auth.ts"
 import { ClimbingUI } from "./Climbing.ts"
 import { Feedback } from "./Feedback.ts"
 import { describeFailure, phaseClass, shortDate, shortDay, workoutTitle } from "./format.ts"
@@ -46,9 +48,32 @@ export const AppMessage = UiSchema.TaggedEnum({
   ConfirmedDelete: { sessionId: ClimbSessionId },
   SucceededDelete: { sessionId: ClimbSessionId },
   SucceededPlanChange: { notice: Schema.String },
+  ClickedSignOut: {},
   FailedCommand: { reason: Schema.String },
 })
 export type AppMessage = typeof AppMessage.Type
+
+/** End the Better Auth session, then reload, which shows sign-in. */
+export class SendSignOut extends Command.Service<SendSignOut>()("climb/SendSignOut", {
+  args: {},
+  success: AppMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const auth = yield* AuthClient
+      return () =>
+        auth.signOut.pipe(
+          Effect.flatMap(() =>
+            Effect.sync(() => {
+              location.reload()
+              return AppMessage.SucceededPlanChange({ notice: "Signed out." })
+            }),
+          ),
+          Effect.catch((error) => Effect.succeed(AppMessage.FailedCommand({ reason: error.message }))),
+        )
+    }),
+  )
+}
 
 export const AppProps = Schema.Struct({
   route: AppRoute,
@@ -343,6 +368,7 @@ export const App = Html.component({
       $.evolve({ session: null, tab: "Progress", confirming: null, notice: "Session saved.", error: null })
         .run(navigate("Progress")),
     SucceededPlanChange: ($, { notice }) => $.evolve({ notice, error: null }),
+    ClickedSignOut: ($) => $.run(SendSignOut.make({})),
     FailedCommand: ($, { reason }) => $.evolve({ error: reason }),
   },
   view: (h, model) => {
@@ -402,10 +428,13 @@ export const App = Html.component({
         content,
         model.tab === "Log" && model.session !== null && deleteSession(h, model, model.session),
         Feedback(h, { key: model.tab, props: { tab: model.tab } }),
+        Button(h, { onPress: AppMessage.ClickedSignOut(), props: { disabled: h.isRunning(SendSignOut) } })
+          .class("link")
+          .children("Sign out"),
       ),
     )
   },
-})
+}).pipe(Component.provide(SendSignOut.layer))
 
 const logView = (h: H, model: AppModel, seed: string) =>
   model.session === null
