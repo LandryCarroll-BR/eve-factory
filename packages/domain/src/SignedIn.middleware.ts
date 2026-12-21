@@ -9,13 +9,10 @@ export class Unauthorized extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("Unauthorized", {}) {}
 
-/** The cookie that carries a session in a browser. */
-export const SESSION_COOKIE = "climb_session"
-
 /**
  * Authenticates a request and provides who is making it as the
  * {@link CurrentActor}. Authorization is up to each command's `decide` and each
- * view's `validate`. Browsers send the session cookie (it also reaches live
+ * view's `validate`. Browsers send Better Auth's session cookie (it also reaches live
  * reads' WebSocket upgrades); other clients send `Authorization: Bearer`.
  */
 export class SignedIn extends RpcMiddleware.Service<SignedIn, { provides: CurrentActor }>()(

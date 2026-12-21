@@ -25,11 +25,12 @@ Not wired yet. This records what's decided and the facts behind it.
 - **Product:** an indoor bouldering log and periodized training planner, described in `CLAUDE.md`. The EVE agent is the software factory that builds it. It is not part of the app.
 - **Monorepo:** a Bun workspace with `packages/domain`, `packages/server` and `packages/web`, following Alchemy's reference layout. Package boundaries keep the domain free of infrastructure.
 - **Frontend: Effect UI over Foldkit.** `effect/ui` ships in `effect@4.2.x`, and `@alchemy.run/domain/EffectUI` adapts the Api to it. Both are experimental. Effect UI continues Foldkit's work, so we start there instead of migrating later. The stack hosts the app with `Cloudflare.Website.EffectUI`, which needs `@alchemy.run/frontend-frameworks`.
-- **Auth:** a single climber (`me`) signs in with `APP_PASSPHRASE`. The server sets an HMAC-signed `HttpOnly; SameSite=Strict` cookie, and scripts send the same token as a Bearer token.
-  - Live reads go over WebSocket, so they need the cookie: a WebSocket upgrade can't carry an `Authorization` header. Non-browser clients should use `Domain.protocolHttp`.
-  - For accounts later, replace the passphrase check in `packages/server/src/Session.ts`, for example with better-auth.
+- **Auth: accounts through Better Auth.** Anyone with the URL can create an account (name, email, password) with `@alchemy.run/better-auth`. Its users and sessions live in a D1 database per stage (`AuthDb`, migrated on deploy), and Alchemy makes and keeps its signing secret. An account's user id is its `ClimberId`, so `SignedInLive` (`packages/server/src/Session.ts`) runs each call as `Climber(<user id>)`, and `mayActFor` keeps each account to its own data. Better Auth's routes are under `/api/auth`.
+  - Live reads go over WebSocket, so they need Better Auth's session cookie: a WebSocket upgrade can't carry an `Authorization` header. The app and `/api` share one origin, so the cookie is first-party.
+  - The factory isn't an account: it sends `FACTORY_AGENT_TOKEN` as a Bearer token and acts as `Agent("climb-factory")`, which may read any climber's data by id.
+  - The data of the old single climber, `me`, stays in its Durable Objects, and no account can reach it.
 - **Plans repeat by scheduling.** `CycleRollover` schedules `EndCycle` for each cycle's end date. `EndCycle` records `CycleEnded` and the next `CyclePlanned` in one commit.
-- **Deferred:** D1, a projection, and a paged session-history query. The dashboard view keeps the 20 latest sessions and 104 weeks of stats, which is enough for now.
+- **Deferred:** a D1 projection, and a paged session-history query. The dashboard view keeps the 20 latest sessions and 104 weeks of stats, which is enough for now.
 
 ## Decided: the factory's first slice (2026-12-18)
 
@@ -63,7 +64,7 @@ Not wired yet. This records what's decided and the facts behind it.
 - **One short URL for the app, kept for good:** https://climb-log.carroll-landry.workers.dev, so a phone can save it to the Home Screen. `stages.ts` gives the app Worker a fixed name (`climb-log`) instead of Alchemy's derived, hashed name. We chose this over a custom domain, which would need a zone in the account. Renaming replaced the app Worker once. It holds no state, so the cost was a new sign-in and saving the icon again. The Climbing Worker keeps its derived name, because its script holds the Durable Objects.
 - **Deploy on merge.** `deploy.yml` also runs when CI passes on a push to `main`, and deploys the commit CI checked (`workflow_run.head_sha`). `workflow_dispatch` stays for the factory's deploy station and for manual runs.
 - **A preview per PR.** `preview.yml` deploys each PR to `main` from this repository (forks are skipped) as stage `pr-<N>`. Each is a full copy of the stack with its own Workers and empty Durable Object data, at `climb-log-pr-<N>`. The URL shows on the PR as "View deployment" and in a comment the workflow keeps up to date. Closing the PR destroys the stage. Cloudflare's Worker Previews (`preview.of`) are a private beta, so we use plain stages.
-- **Preview secrets are not prod's.** The `preview` environment has its own passphrase and agent token, and no feedback intake. A PR can change the workflow it runs, so prod's secrets stay where only `main` and `factory/*` reach them.
+- **Preview secrets are not prod's.** The `preview` environment has its own agent token and no feedback intake, and each preview has its own accounts database. A PR can change the workflow it runs, so prod's secrets stay where only `main` and `factory/*` reach them.
 - **Finding the URLs:** `bun run urls`, the PR comment, the job summaries, and the repo's Environments page.
 
 ## How they connect (planned)

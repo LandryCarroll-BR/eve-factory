@@ -78,7 +78,7 @@ The orchestrator hands every code change to `run_pipeline` (`agent/tools/run_pip
 
 The Climbing Worker serves the Api's reads over MCP at `/mcp` (`packages/server/src/ClimbingMcp.ts`). It uses `DomainAi.toMcp(ClimberApi)` with `McpServer.layerHttpRequestScoped` and protocol `2026-07-28`, because a Worker keeps no server running between requests. `agent/connections/climb.ts` connects the orchestrator to it, so the factory can check the deployed app after a change.
 
-- **Who it acts as.** The connection sends `FACTORY_AGENT_TOKEN` as a Bearer token. `SignedInLive` (`packages/server/src/Session.ts`) compares it in constant time and provides `Agent("climb-factory")`. `mayActFor` lets an agent read any climber's data. The token is separate from `APP_PASSPHRASE`, so each can be rotated on its own. It must be at least 32 characters, or the Worker won't start.
+- **Who it acts as.** The connection sends `FACTORY_AGENT_TOKEN` as a Bearer token. `SignedInLive` (`packages/server/src/Session.ts`) compares it in constant time and provides `Agent("climb-factory")`. `mayActFor` lets an agent read any climber's data. The token is separate from the climbers' accounts, so it can be rotated on its own. It must be at least 32 characters, or the Worker won't start.
 - **Reads only.** The Worker exposes `ClimberDashboard.get` and `ClimbSessionDetail.get` and nothing else (`MCP_EXPOSED`). The connection allows only those tools and denies any tool the server doesn't mark read-only. The token itself isn't limited to reads: on `/api` it could send commands as the agent. It lives in the Vercel function's env and `agent/sandbox.ts` never passes it into the sandbox, so the model's shell can't read it.
 - **Every MCP call goes through the Api's own `SignedIn` middleware,** because `toMcp` forwards the request's headers. The route needs no auth of its own.
 - **Only when configured.** With no `CLIMB_MCP_URL` or token, the connection doesn't exist (`defineDynamic` returns `null`), so `eve dev` and CI discovery work without them.
@@ -123,7 +123,7 @@ person: "deploy main" ─▶ deploy tool: branch → sha, CI `check` green?, com
 - **One gate.** `ctx.ask` shows the ref, the commit, the commits since the last successful deploy, and any infra, CI or agent files that changed. Only **Deploy** goes ahead. The approval policy refuses the tool on unattended runs, and bash still can't deploy at all.
 - **After the deploy.** The workflow's last step, `scripts/smoke-deploy.ts`, checks that the app answers and that the agent token reads the dashboard over MCP. The orchestrator then reads the dashboard itself through the `climb` connection, and replies with the run's URL.
 - **Shared state.** Stage `prod` keeps its Alchemy state in the account's Cloudflare state store, so a laptop `bun run deploy` and the workflow see the same state. `concurrency: production` runs one deploy at a time.
-- **Setup.** `production` environment secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `APP_PASSPHRASE`, `FACTORY_AGENT_TOKEN`, `FACTORY_INTAKE_TOKEN` and `FACTORY_INTAKE_URL`. The GitHub App needs **Actions: read and write**, and the tool needs `GITHUB_APP_INSTALLATION_ID`.
+- **Setup.** `production` environment secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `FACTORY_AGENT_TOKEN`, `FACTORY_INTAKE_TOKEN` and `FACTORY_INTAKE_URL`. The GitHub App needs **Actions: read and write**, and the tool needs `GITHUB_APP_INSTALLATION_ID`.
 - **The Cloudflare token, least privilege.** Scope it to the one account. Grant **Workers**: Metadata Read, Content Read and Edit, and **Secrets Store**: Edit. Edit can update the Workers that exist but can't create or delete them. Secrets Store Edit is needed because Alchemy reads the state store's access token through a short-lived preview Worker bound to a Secrets Store secret: with Read only, the deploy fails with "Failed to create edge preview session". Leave Workers Admin off. If the stack ever adds a Worker, the deploy fails and says so; widen the token then. Renaming the app Worker to `climb-log` (2026-12-20) creates one Worker and deletes another, and so does every PR preview (the `preview` environment's token).
 
 ### The sandbox
@@ -208,7 +208,7 @@ The `factory` label must exist in the repository. `ci-triage` reads Actions logs
 
 1. `bun run typecheck`
 2. `bun run test`
-3. `APP_PASSPHRASE=… bun run plan`, which plans the Alchemy stack with no Cloudflare credentials and deploys nothing.
+3. `FACTORY_AGENT_TOKEN=… bun run plan`, which plans the Alchemy stack with no Cloudflare credentials and deploys nothing.
 4. `bun run verify`, the domain rules check, only when the change touches `packages/domain` or `bun.lock` (see below).
 
 The model sees only the lines that explain a failure, through `toModelOutput`. CI (`.github/workflows/ci.yml`) runs steps 1 and 2 on every PR. It also runs `bun run discovery`. 

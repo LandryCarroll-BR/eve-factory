@@ -1,3 +1,4 @@
+import { CloudflareD1 } from "@alchemy.run/better-auth/CloudflareD1"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import * as DomainCloudflare from "@alchemy.run/domain/Cloudflare"
 import { ClimberApi } from "@climb/domain/ClimberApi.api"
@@ -8,55 +9,46 @@ import * as HttpRouter from "effect/http/HttpRouter"
 import { HttpServerRequest } from "effect/http/HttpServerRequest"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as Layer from "effect/Layer"
+import { Auth, AuthLive } from "./Auth.ts"
 import { ClimbingMcp } from "./ClimbingMcp.ts"
+import { AuthDb } from "./Database.ts"
 import { FactoryIntake, FactoryIntakeLive, feedbackRoute } from "./Feedback.ts"
-import {
-  AgentTokenLive,
-  Passphrase,
-  PassphraseLive,
-  SessionKey,
-  SessionKeyLive,
-  SignedInLive,
-  sessionRoute,
-} from "./Session.ts"
+import { AgentTokenLive, SignedInLive } from "./Session.ts"
 
 /**
- * Everything the Worker serves: the SignedIn middleware and the Climbing model
- * hosted on Durable Objects. Swap `DomainCloudflare.layerDurableObjects()` for
- * `Domain.InMemory` and nothing else changes.
+ * Everything the Worker serves: the SignedIn middleware, Better Auth on the
+ * stage's D1 database, and the Climbing model hosted on Durable Objects. Swap
+ * `DomainCloudflare.layerDurableObjects()` for `Domain.InMemory` and nothing
+ * else changes.
  */
 const ClimbingLive = SignedInLive.pipe(
-  Layer.provideMerge(Layer.mergeAll(SessionKeyLive, PassphraseLive, AgentTokenLive, FactoryIntakeLive)),
+  Layer.provideMerge(Layer.mergeAll(AuthLive, AgentTokenLive, FactoryIntakeLive)),
   Layer.provideMerge(Climbing.layer(ClimbingHandlers)),
-  Layer.provide(DomainCloudflare.layerDurableObjects()),
+  Layer.provide(Layer.mergeAll(DomainCloudflare.layerDurableObjects(), CloudflareD1(AuthDb))),
 )
 
 export default class ClimbingWorker extends Cloudflare.Worker<ClimbingWorker>()(
   "ClimbingWorker",
-  { main: import.meta.url },
+  // Better Auth needs Node's APIs.
+  { main: import.meta.url, compatibility: { flags: ["nodejs_compat"] } },
   Effect.gen(function* () {
     const api = yield* ClimberApi
-    const sessionKey = yield* SessionKey
-    const passphrase = yield* Passphrase
+    const auth = yield* Auth
     const intake = yield* FactoryIntake
     // The Api's reads over MCP, for the software factory (ClimbingMcp.ts).
     const mcp = yield* HttpRouter.toHttpEffect(ClimbingMcp).pipe(Effect.orDie)
     return {
-      // The app reaches /api through its own Worker, on its own origin, so the
-      // session cookie needs no cross-origin allowances.
+      // The app reaches /api through its own Worker, on its own origin, so Better
+      // Auth's session cookie needs no cross-origin allowances.
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest
         const path = new URL(request.url, "http://localhost").pathname
-        if (path === "/api/session") {
-          return yield* sessionRoute.pipe(
-            Effect.provideService(SessionKey, sessionKey),
-            Effect.provideService(Passphrase, passphrase),
-          )
-        }
+        // Sign-up, sign-in, sign-out and the session, from Better Auth.
+        if (path === "/api/auth" || path.startsWith("/api/auth/")) return yield* auth.fetch
         // In-app feedback, sent on to the software factory (Feedback.ts).
         if (path === "/api/feedback") {
           return yield* feedbackRoute.pipe(
-            Effect.provideService(SessionKey, sessionKey),
+            Effect.provideService(Auth, auth),
             Effect.provideService(FactoryIntake, intake),
             Effect.provide(FetchHttpClient.layer),
           )

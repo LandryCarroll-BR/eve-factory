@@ -7,7 +7,8 @@ name: Preview
 # workflow keeps up to date. State is in the account's Cloudflare state store.
 #
 # Secrets come from the `preview` environment, never `production`: its own
-# APP_PASSPHRASE and FACTORY_AGENT_TOKEN. FACTORY_INTAKE_* is left unset, so a
+# FACTORY_AGENT_TOKEN. Accounts live in the stage's own D1 database, so
+# nobody's prod account works there. FACTORY_INTAKE_* is left unset, so a
 # preview's feedback form doesn't file factory issues. PRs from forks are
 # skipped. Prod deploys are deploy.yml.
 
@@ -39,7 +40,6 @@ jobs:
     env:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      APP_PASSPHRASE: ${{ secrets.APP_PASSPHRASE }}
       FACTORY_AGENT_TOKEN: ${{ secrets.FACTORY_AGENT_TOKEN }}
     steps:
       - uses: actions/checkout@v4
@@ -70,7 +70,7 @@ jobs:
               "",
               `**${process.env.APP_URL}**`,
               "",
-              `Deployed \`${process.env.HEAD_SHA.slice(0, 7)}\` to stage \`${process.env.STAGE}\`. Its data is its own and starts empty; sign in with the preview passphrase. It is removed when this PR closes.`,
+              `Deployed \`${process.env.HEAD_SHA.slice(0, 7)}\` to stage \`${process.env.STAGE}\`. Its data and accounts are its own and start empty: create an account to try it. It is removed when this PR closes.`,
             ].join("\n")
             await upsert(github, context, body)
 
@@ -97,7 +97,6 @@ jobs:
     env:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      APP_PASSPHRASE: ${{ secrets.APP_PASSPHRASE }}
       FACTORY_AGENT_TOKEN: ${{ secrets.FACTORY_AGENT_TOKEN }}
     steps:
       # The base branch: a closed PR's merge ref may be gone, and destroy only

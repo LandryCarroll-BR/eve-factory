@@ -19,7 +19,7 @@ export default defineDynamic(() => {
   return defineMcpClientConnection({
     url,
     description:
-      "The deployed Climb Log app, read-only: a climber's dashboard (training plan, open and recent sessions, weekly progress) and one logged session's detail. Use it to check the deployed app after a change. The app's one climber is `me`.",
+      "The deployed Climb Log app, read-only: a climber's dashboard (training plan, open and recent sessions, weekly progress) and one logged session's detail. Use it to check the deployed app after a change. Each account is its own climber, and its climber id is the account's user id: ask the user for the id to read, and don't guess one.",
     // Required for an authenticated dynamic connection: stable and not secret.
     instanceKey: new URL(url).host,
     auth: { principalType: "app", getToken: async () => ({ token }) },
