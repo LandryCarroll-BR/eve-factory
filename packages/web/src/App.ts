@@ -162,7 +162,11 @@ const weekCard = (h: H, dashboard: Dashboard, cycle: Cycle, week: Week) => {
         return h.li.key(String(workout.slot)).class(isDone && "done").attr("aria-label", `Session ${workout.slot + 1}`).children(
           h.div.class("stack").style({ gap: "2px" }).children(
             h.span.class("session-no").children(`Session ${workout.slot + 1}`),
-            h.strong(workoutTitle(workout.type)),
+            h.div.class("row workout-title").children(
+              h.strong(workoutTitle(workout.type)),
+              workout.maintains !== undefined &&
+                h.span.class("tag keep").attr("title", `Keeps ${workout.maintains.toLowerCase()} up while the block trains its focus`).children(`keep · ${workout.maintains.toLowerCase()}`),
+            ),
             h.span.class("muted").children(
               workout.low === workout.high ? workout.low : `${workout.low}–${workout.high}`,
               ` · ${WORKOUTS[workout.type].description}`,

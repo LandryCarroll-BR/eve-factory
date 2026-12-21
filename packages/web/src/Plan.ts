@@ -2,16 +2,20 @@ import { ClimberId } from "@climb/domain/Climber/Climber.id"
 import { PlanState } from "@climb/domain/Climber/ClimberDashboard.view"
 import { GRADES, Grade } from "@climb/domain/Grade"
 import {
-  cycleEnd,
   type CycleSettings,
   dayOf,
+  DEFAULT_WEEKS,
+  type Focus,
+  FOCUSES,
   isoOf,
   MAX_CYCLE_WEEKS,
   MIN_CYCLE_WEEKS,
   type Phase,
   PHASES,
   PhaseWeeks,
-  phasesOf,
+  phasesFor,
+  type PlanType,
+  PLAN_TYPES,
   totalWeeks,
   weekIndexOn,
 } from "@climb/domain/Training/Periodization"
@@ -58,9 +62,60 @@ const draftProblem = (weeks: Weeks, startsOn: number, today: number): string | n
   const total = totalWeeks(weeks)
   if (total < MIN_CYCLE_WEEKS) return `Cycles run ${MIN_CYCLE_WEEKS}–${MAX_CYCLE_WEEKS} weeks — add ${plural(MIN_CYCLE_WEEKS - total, "week")}.`
   if (total > MAX_CYCLE_WEEKS) return `Cycles run ${MIN_CYCLE_WEEKS}–${MAX_CYCLE_WEEKS} weeks — remove ${plural(total - MAX_CYCLE_WEEKS, "week")}.`
-  if (cycleEnd(startsOn, weeks) <= today) return "That would end the cycle by today."
+  if (startsOn + 7 * total <= today) return "That would end the cycle by today."
   return null
 }
+
+/** An undulating cycle's block and deload lengths. */
+const BlockDraft = Schema.Struct({ blockWeeks: Schema.Int, deloadWeeks: Schema.Int })
+type BlockDraft = typeof BlockDraft.Type
+
+/**
+ * How far the block and deload may move once the weeks before `done` are
+ * over: the block can't end before the current week, and a finished block is
+ * locked. This mirrors `ChangesPastWeeks`.
+ */
+export const blockLimits = (draft: BlockDraft, done: number) => {
+  const finished = done >= draft.blockWeeks
+  return [
+    { key: "blockWeeks" as const, label: "Block", finished, min: Math.max(6, done), max: 10 },
+    { key: "deloadWeeks" as const, label: "Deload", finished: false, min: 0, max: 2 },
+  ]
+}
+
+/** The settings with `change` applied, keeping their type. */
+const withChange = (settings: CycleSettings, change: SettingsChange): CycleSettings =>
+  settings._tag === "Undulating"
+    ? {
+        _tag: "Undulating",
+        baselineGrade: change.baselineGrade ?? settings.baselineGrade,
+        sessionsPerWeek: change.sessionsPerWeek ?? settings.sessionsPerWeek,
+        focus: change.focus ?? settings.focus,
+        blockWeeks: change.blockWeeks ?? settings.blockWeeks,
+        deloadWeeks: change.deloadWeeks ?? settings.deloadWeeks,
+      }
+    : {
+        _tag: "Linear",
+        baselineGrade: change.baselineGrade ?? settings.baselineGrade,
+        sessionsPerWeek: change.sessionsPerWeek ?? settings.sessionsPerWeek,
+        weeks: change.weeks ?? settings.weeks,
+      }
+
+type SettingsChange = {
+  readonly baselineGrade?: Grade
+  readonly sessionsPerWeek?: number
+  readonly weeks?: Weeks
+  readonly focus?: Focus
+  readonly blockWeeks?: number
+  readonly deloadWeeks?: number
+}
+
+const blockDraftOf = (settings: CycleSettings): BlockDraft =>
+  settings._tag === "Undulating"
+    ? { blockWeeks: settings.blockWeeks, deloadWeeks: settings.deloadWeeks }
+    : { blockWeeks: 8, deloadWeeks: 1 }
+
+const weeksDraftOf = (settings: CycleSettings): Weeks => (settings._tag === "Linear" ? settings.weeks : DEFAULT_WEEKS)
 
 type Failure = Parameters<typeof describeFailure>[0]
 
@@ -75,6 +130,10 @@ const describePlanFailure = (failure: Failure): string => {
         return `That would end the cycle on ${shortDay(r.endsOn!)}, which has passed.`
       case "CycleLengthOutOfRange":
         return `Cycles run ${r.min}–${r.max} weeks.`
+      case "PlanTypeChanged":
+        return "Switch the plan type to change it."
+      case "AlreadyThatType":
+        return "The plan is already that type."
     }
   }
   return describeFailure(failure)
@@ -88,6 +147,15 @@ export const PlanMessage = UiSchema.TaggedEnum({
   RequestedClosePhases: {},
   ClickedStep: { key: Schema.Literals(["capacity", "strength", "power", "deload"]), by: Schema.Int },
   ClickedSavePhases: {},
+  RequestedOpenBlock: {},
+  RequestedCloseBlock: {},
+  ClickedBlockStep: { key: Schema.Literals(["blockWeeks", "deloadWeeks"]), by: Schema.Int },
+  ClickedSaveBlock: {},
+  SelectedFocus: { focus: Schema.Literals(FOCUSES) },
+  SelectedNextFocus: { focus: Schema.Literals(FOCUSES) },
+  PickedType: { type: Schema.Literals(PLAN_TYPES) },
+  RequestedCloseSwitch: {},
+  ConfirmedSwitch: {},
   RequestedOpenStop: {},
   RequestedCloseStop: {},
   ConfirmedStop: {},
@@ -103,6 +171,10 @@ export const PlanEvents = UiSchema.TaggedEnum({ Changed: { notice: Schema.String
 export const PlanModel = Schema.Struct({
   phasesOpen: Schema.Boolean,
   draft: PhaseWeeks,
+  blockOpen: Schema.Boolean,
+  blockDraft: BlockDraft,
+  /** The type the climber picked, while they confirm the switch. */
+  switchTo: Schema.NullOr(Schema.Literals(PLAN_TYPES)),
   stopping: Schema.Boolean,
   busy: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
@@ -111,9 +183,9 @@ export type PlanModel = typeof PlanModel.Type
 
 type H = Html.H<PlanMessage>
 
-const timeline = (h: H, weeks: Weeks, done: number, label: string, preview = false) =>
+const timeline = (h: H, phases: ReadonlyArray<Phase>, done: number, label: string, preview = false) =>
   h.div.class("timeline", preview && "preview").attr("aria-label", label).children(
-    ...phasesOf(weeks).map((phase, i) =>
+    ...phases.map((phase, i) =>
       h.div
         .key(String(i))
         .class("week", phaseClass(phase), done === i && "now", done > i && "past")
@@ -153,18 +225,27 @@ const selectRow = <A extends string | number>(
 
 type PlanProps = { readonly climberId: ClimberId; readonly plan: PlanState }
 
+/** Start a stopped plan again with its latest settings. An undulating plan starts on its defaults. */
+const restartInput = (climberId: ClimberId, startsOn: number, next: CycleSettings) => ({
+  climberId,
+  startsOn,
+  baselineGrade: next.baselineGrade,
+  sessionsPerWeek: next.sessionsPerWeek,
+  type: next._tag,
+  ...(next._tag === "Linear" ? { weeks: next.weeks } : {}),
+})
+
 /** Revise the current cycle with `change` over its settings and start. */
 const revise = (
   props: PlanProps,
-  change: Partial<CycleSettings & { readonly startsOn: number }>,
+  change: SettingsChange & { readonly startsOn?: number },
   notice: string,
 ) =>
   ClimbingUI.ReviseCurrentCycle.make({
     input: {
       climberId: props.climberId,
-      startsOn: props.plan.current.startsOn,
-      ...props.plan.current.settings,
-      ...change,
+      startsOn: change.startsOn ?? props.plan.current.startsOn,
+      settings: withChange(props.plan.current.settings, change),
     },
   }).pipe(
     Command.match({
@@ -185,7 +266,16 @@ export const Plan = Html.component({
   message: PlanMessage,
   events: PlanEvents,
 }).make({
-  init: ($) => ({ phasesOpen: false, draft: $.props.plan.current.settings.weeks, stopping: false, busy: false, error: null }),
+  init: ($) => ({
+    phasesOpen: false,
+    draft: weeksDraftOf($.props.plan.current.settings),
+    blockOpen: false,
+    blockDraft: blockDraftOf($.props.plan.current.settings),
+    switchTo: null,
+    stopping: false,
+    busy: false,
+    error: null,
+  }),
   update: {
     SelectedBaseline: ($, { grade }) =>
       $.evolve({ busy: true, error: null }).run(
@@ -201,11 +291,12 @@ export const Plan = Html.component({
         : $.evolve({ busy: true, error: null }).run(
             revise($.props, { startsOn: dayOf(startsOn) }, `Cycle starts ${shortDay(dayOf(startsOn))}.`),
           ),
-    RequestedOpenPhases: ($) => $.evolve({ phasesOpen: true, draft: $.props.plan.current.settings.weeks, error: null }),
+    RequestedOpenPhases: ($) =>
+      $.evolve({ phasesOpen: true, draft: weeksDraftOf($.props.plan.current.settings), error: null }),
     RequestedClosePhases: ($) => $.evolve({ phasesOpen: false }),
     ClickedStep: ($, { key, by }) => {
       const done = weekIndexOn($.props.plan.current.startsOn, dayOf($.props.today))
-      const limit = phaseLimits($.props.plan.current.settings.weeks, done).find((l) => l.key === key)!
+      const limit = phaseLimits(weeksDraftOf($.props.plan.current.settings), done).find((l) => l.key === key)!
       const weeks = Math.min(limit.max, Math.max(limit.min, $.model.draft[key] + by))
       return limit.finished ? $.model : $.evolve({ draft: { ...$.model.draft, [key]: weeks } })
     },
@@ -213,6 +304,57 @@ export const Plan = Html.component({
       $.evolve({ busy: true, error: null }).run(
         revise($.props, { weeks: $.model.draft }, `Phases set: ${plural(totalWeeks($.model.draft), "week")}.`),
       ),
+    RequestedOpenBlock: ($) =>
+      $.evolve({ blockOpen: true, blockDraft: blockDraftOf($.props.plan.current.settings), error: null }),
+    RequestedCloseBlock: ($) => $.evolve({ blockOpen: false }),
+    ClickedBlockStep: ($, { key, by }) => {
+      const saved = blockDraftOf($.props.plan.current.settings)
+      const done = weekIndexOn($.props.plan.current.startsOn, dayOf($.props.today))
+      const limit = blockLimits(saved, done).find((l) => l.key === key)!
+      const weeks = Math.min(limit.max, Math.max(limit.min, $.model.blockDraft[key] + by))
+      return limit.finished ? $.model : $.evolve({ blockDraft: { ...$.model.blockDraft, [key]: weeks } })
+    },
+    ClickedSaveBlock: ($) =>
+      $.evolve({ busy: true, error: null }).run(
+        revise(
+          $.props,
+          $.model.blockDraft,
+          `Block set: ${plural($.model.blockDraft.blockWeeks + $.model.blockDraft.deloadWeeks, "week")}.`,
+        ),
+      ),
+    SelectedFocus: ($, { focus }) =>
+      $.evolve({ busy: true, error: null }).run(revise($.props, { focus }, `Focus set to ${focus.toLowerCase()}.`)),
+    SelectedNextFocus: ($, { focus }) =>
+      $.evolve({ busy: true, error: null }).run(
+        ClimbingUI.AdjustNextCycle.make({
+          input: {
+            climberId: $.props.climberId,
+            block: { ...blockDraftOf($.props.plan.next), focus },
+          },
+        }).pipe(
+          Command.match({
+            onSuccess: () => PlanMessage.Succeeded({ notice: `Next cycle focuses on ${focus.toLowerCase()}.` }),
+            onFailure: (failure) => PlanMessage.Failed({ reason: describePlanFailure(failure) }),
+          }),
+        ),
+      ),
+    PickedType: ($, { type }) =>
+      type === $.props.plan.current.settings._tag ? $.model : $.evolve({ switchTo: type, error: null }),
+    RequestedCloseSwitch: ($) => $.evolve({ switchTo: null }),
+    ConfirmedSwitch: ($) => {
+      const type = $.model.switchTo
+      return type === null
+        ? $.model
+        : $.evolve({ switchTo: null, busy: true, error: null }).run(
+            ClimbingUI.SwitchPlanType.make({ input: { climberId: $.props.climberId, type } }).pipe(
+              Command.match({
+                onSuccess: () =>
+                  PlanMessage.Succeeded({ notice: `Switched to ${type}: cycle ${$.props.plan.current.number + 1} starts today.` }),
+                onFailure: (failure) => PlanMessage.Failed({ reason: describePlanFailure(failure) }),
+              }),
+            ),
+          )
+    },
     RequestedOpenStop: ($) => $.evolve({ stopping: true, error: null }),
     RequestedCloseStop: ($) => $.evolve({ stopping: false }),
     ConfirmedStop: ($) =>
@@ -227,7 +369,7 @@ export const Plan = Html.component({
     ClickedRestart: ($) =>
       $.evolve({ busy: true, error: null }).run(
         ClimbingUI.StartTrainingPlan.make({
-          input: { climberId: $.props.climberId, startsOn: dayOf($.props.today), ...$.props.plan.next },
+          input: restartInput($.props.climberId, dayOf($.props.today), $.props.plan.next),
         }).pipe(
           Command.match({
             onSuccess: () => PlanMessage.Succeeded({ notice: "Plan restarted." }),
@@ -235,7 +377,8 @@ export const Plan = Html.component({
           }),
         ),
       ),
-    Succeeded: ($, { notice }) => $.evolve({ busy: false, phasesOpen: false }).emit(PlanEvents.Changed({ notice })),
+    Succeeded: ($, { notice }) =>
+      $.evolve({ busy: false, phasesOpen: false, blockOpen: false }).emit(PlanEvents.Changed({ notice })),
     Failed: ($, { reason }) => $.evolve({ busy: false, error: reason }),
   },
   view: (h, model) => {
@@ -247,9 +390,19 @@ export const Plan = Html.component({
     const active = plan.status === "Active"
     const total = cycle.weeks.length
     const where = done < 0 ? `Starts ${shortDay(cycle.startsOn)}` : done < total ? `Week ${done + 1} of ${total}` : "Ended"
-    const limits = phaseLimits(settings.weeks, done)
+    const savedWeeks = weeksDraftOf(settings)
+    const limits = phaseLimits(savedWeeks, done)
     const problem = draftProblem(model.draft, cycle.startsOn, today)
-    const unchanged = PHASES.every((p) => model.draft[KEYS[p]] === settings.weeks[KEYS[p]])
+    const unchanged = PHASES.every((p) => model.draft[KEYS[p]] === savedWeeks[KEYS[p]])
+    const savedBlock = blockDraftOf(settings)
+    const blockTotal = model.blockDraft.blockWeeks + model.blockDraft.deloadWeeks
+    const blockProblem = cycle.startsOn + 7 * blockTotal <= today ? "That would end the cycle by today." : null
+    const blockUnchanged =
+      model.blockDraft.blockWeeks === savedBlock.blockWeeks && model.blockDraft.deloadWeeks === savedBlock.deloadWeeks
+    const focus = settings._tag === "Undulating" ? settings.focus : "Strength"
+    const blockPhases: ReadonlyArray<Phase> = Array.from({ length: blockTotal }, (_, i) =>
+      i < model.blockDraft.blockWeeks ? focus : "Deload",
+    )
     const error = model.error !== null && h.p.attr("role", "alert").children(model.error)
 
     const phasesSheet = Dialog(h, {
@@ -264,7 +417,7 @@ export const Plan = Html.component({
         h.div.class("prop-wrap").children(
           dialog.trigger(h.button.class("prop")).attr("disabled", active ? undefined : "").children(
             h.span.class("prop-label").children("Phases"),
-            h.span.class("prop-value").children(phaseCounts(h, settings.weeks), h.span.class("muted").children(` ${total} wk`)),
+            h.span.class("prop-value").children(phaseCounts(h, savedWeeks), h.span.class("muted").children(` ${total} wk`)),
             h.span.class("chevron").attr("aria-hidden", "true"),
           ),
           dialog.portal(h.div)?.children(
@@ -296,10 +449,10 @@ export const Plan = Html.component({
                     )
                   }),
                 ),
-                timeline(h, model.draft, done, "Preview", true),
+                timeline(h, phasesFor({ ...settings, _tag: "Linear", weeks: model.draft }), done, "Preview", true),
                 problem === null
                   ? h.p.class("muted").attr("aria-live", "polite").children(
-                      `${plural(totalWeeks(model.draft), "week")} · ends ${shortDay(cycleEnd(cycle.startsOn, model.draft))}`,
+                      `${plural(totalWeeks(model.draft), "week")} · ends ${shortDay(cycle.startsOn + 7 * totalWeeks(model.draft))}`,
                     )
                   : h.p.class("danger").attr("aria-live", "polite").children(problem),
                 model.phasesOpen && error,
@@ -309,6 +462,109 @@ export const Plan = Html.component({
                     props: { disabled: problem !== null || unchanged || model.busy },
                     onPress: PlanMessage.ClickedSavePhases(),
                   }).class("primary").children(model.busy ? "Saving…" : "Save"),
+                ),
+              ),
+            ),
+          ),
+        ),
+    })
+
+    const blockSheet = Dialog(h, {
+      key: "block",
+      props: { open: model.blockOpen },
+      onEmit: {
+        RequestedOpen: () => PlanMessage.RequestedOpenBlock(),
+        RequestedClose: () => PlanMessage.RequestedCloseBlock(),
+        Settled: () => undefined,
+      },
+      view: (dialog) =>
+        h.div.class("prop-wrap").children(
+          dialog.trigger(h.button.class("prop")).attr("disabled", active ? undefined : "").children(
+            h.span.class("prop-label").children("Block"),
+            h.span.class("prop-value").children(
+              h.span.class("counts").children(
+                h.span.key("block").class(phaseClass(focus)).attr("title", `${focus} block`).children(String(savedBlock.blockWeeks)),
+                h.span.key("deload").class("phase-deload").attr("title", "Deload").children(String(savedBlock.deloadWeeks)),
+              ),
+              h.span.class("muted").children(` ${total} wk`),
+            ),
+            h.span.class("chevron").attr("aria-hidden", "true"),
+          ),
+          dialog.portal(h.div)?.children(
+            dialog.backdrop(h.div.class("backdrop")),
+            dialog.viewport(h.div.class("sheet-viewport")).children(
+              dialog.popup(h.div.class("sheet stack")).children(
+                h.div.class("stack").style({ gap: "4px" }).children(
+                  dialog.title(h.h2).children("Block"),
+                  dialog.description(h.p.class("muted")).children(
+                    `Weeks on ${focus.toLowerCase()}, then the deload. Finished weeks keep their phase.`,
+                  ),
+                ),
+                h.div.children(
+                  ...blockLimits(savedBlock, done).map((limit) => {
+                    const weeks = model.blockDraft[limit.key]
+                    const phase: Phase = limit.key === "blockWeeks" ? focus : "Deload"
+                    return h.div.key(limit.key).class("stepper phase-step", phaseClass(phase)).children(
+                      h.span.class("dot").attr("aria-hidden", "true"),
+                      h.span.class("phase-name").children(
+                        h.strong(limit.key === "blockWeeks" ? `${focus} block` : "Deload"),
+                        limit.finished && h.span.class("muted").children("Done"),
+                      ),
+                      Button(h, {
+                        props: { disabled: limit.finished || weeks <= limit.min },
+                        onPress: PlanMessage.ClickedBlockStep({ key: limit.key, by: -1 }),
+                      }).attr("aria-label", `Fewer ${limit.label.toLowerCase()} weeks`).children("−"),
+                      h.output.attr("aria-label", `${limit.label} weeks`).children(String(weeks)),
+                      Button(h, {
+                        props: { disabled: limit.finished || weeks >= limit.max },
+                        onPress: PlanMessage.ClickedBlockStep({ key: limit.key, by: 1 }),
+                      }).attr("aria-label", `More ${limit.label.toLowerCase()} weeks`).children("+"),
+                    )
+                  }),
+                ),
+                timeline(h, blockPhases, done, "Preview", true),
+                blockProblem === null
+                  ? h.p.class("muted").attr("aria-live", "polite").children(
+                      `${plural(blockTotal, "week")} · ends ${shortDay(cycle.startsOn + 7 * blockTotal)}`,
+                    )
+                  : h.p.class("danger").attr("aria-live", "polite").children(blockProblem),
+                model.blockOpen && error,
+                h.div.class("row actions").children(
+                  Button(h, { element: dialog.close(h.button) }).children("Cancel"),
+                  Button(h, {
+                    props: { disabled: blockProblem !== null || blockUnchanged || model.busy },
+                    onPress: PlanMessage.ClickedSaveBlock(),
+                  }).class("primary").children(model.busy ? "Saving…" : "Save"),
+                ),
+              ),
+            ),
+          ),
+        ),
+    })
+
+    const switchDialog = AlertDialog(h, {
+      key: "switch",
+      props: { open: model.switchTo !== null },
+      onEmit: {
+        RequestedOpen: () => undefined,
+        RequestedClose: () => PlanMessage.RequestedCloseSwitch(),
+        Settled: () => undefined,
+      },
+      view: (alert) =>
+        h.div.children(
+          alert.portal(h.div)?.children(
+            alert.backdrop(h.div.class("backdrop")),
+            alert.viewport(h.div.class("sheet-viewport center")).children(
+              alert.popup(h.div.class("sheet dialog stack")).children(
+                alert.title(h.h2).children(`Switch to ${model.switchTo ?? ""}?`),
+                alert.description(h.p.class("muted")).children(
+                  `This ends Cycle ${cycle.number} today${done >= 0 && done < total ? ` (week ${done + 1} of ${total})` : ""} and starts a new plan from today. Your logged sessions stay.`,
+                ),
+                h.div.class("row actions").children(
+                  alert.initialFocus(Button(h, { element: alert.close(h.button) })).children("Cancel"),
+                  Button(h, { props: { disabled: model.busy }, onPress: PlanMessage.ConfirmedSwitch() })
+                    .class("danger-fill")
+                    .children("End cycle and switch"),
                 ),
               ),
             ),
@@ -351,7 +607,7 @@ export const Plan = Html.component({
           h.h2(`Cycle ${cycle.number}`),
           h.p.class("muted").children(`${shortDay(cycle.startsOn)} – ${shortDay(cycle.endsOn)} · ${active ? where : "Stopped"}`),
         ),
-        timeline(h, settings.weeks, active ? done : -1, "Weeks"),
+        timeline(h, phasesFor(settings), active ? done : -1, "Weeks"),
       ),
       active
         ? h.section.class("card props").attr("aria-label", "Plan settings").children(
@@ -364,13 +620,26 @@ export const Plan = Html.component({
                 .value(isoOf(cycle.startsOn))
                 .on("change", ({ value }) => PlanMessage.ChangedStart({ startsOn: value })),
             ),
+            selectRow(h, "Type", settings._tag, settings._tag, PLAN_TYPES, (v) => PlanMessage.PickedType({ type: v as PlanType }), model.busy),
             selectRow(h, "Baseline", settings.baselineGrade, settings.baselineGrade, GRADES, (v) => PlanMessage.SelectedBaseline({ grade: v as Grade }), model.busy),
             selectRow(h, "Sessions / week", String(settings.sessionsPerWeek), settings.sessionsPerWeek, [1, 2, 3, 4, 5], (v) => PlanMessage.SelectedSessions({ sessionsPerWeek: Number(v) }), model.busy),
-            phasesSheet,
+            ...(settings._tag === "Undulating"
+              ? [
+                  // Once a week of the block is done, its focus is set: the next cycle's is still open.
+                  selectRow(h, "Focus", settings.focus, settings.focus, FOCUSES, (v) => PlanMessage.SelectedFocus({ focus: v as Focus }), model.busy || done >= 1),
+                  selectRow(h, "Next focus", plan.next._tag === "Undulating" ? plan.next.focus : "", plan.next._tag === "Undulating" ? plan.next.focus : "", FOCUSES, (v) => PlanMessage.SelectedNextFocus({ focus: v as Focus }), model.busy),
+                  blockSheet,
+                ]
+              : [phasesSheet]),
             h.div.class("prop-foot row spread").children(
-              h.span.class("muted").children(`Next cycle starts ${shortDay(cycle.endsOn)} with these settings.`),
+              h.span.class("muted").children(
+                settings._tag === "Undulating"
+                  ? `Next cycle starts ${shortDay(cycle.endsOn)}, focused on ${plan.next._tag === "Undulating" ? plan.next.focus.toLowerCase() : "the next quality"}.`
+                  : `Next cycle starts ${shortDay(cycle.endsOn)} with these settings.`,
+              ),
               stopDialog,
             ),
+            switchDialog,
           )
         : h.section.class("card stack").children(
             h.h2("Training plan stopped"),
