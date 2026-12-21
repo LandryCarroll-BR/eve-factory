@@ -16,7 +16,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as Layer from "effect/Layer"
 import { Component, Router } from "effect/ui"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
-import { TestHost } from "effect/ui/testing"
+import { Locator, TestHost } from "effect/ui/testing"
 import { expect } from "vitest"
 import { App, AppRoute, appRouterOptions } from "../src/App.ts"
 import { ClimbingUI } from "../src/Climbing.ts"
@@ -264,6 +264,29 @@ for (const grade of [null, "V10"] as const) {
     }).pipe(Effect.scoped, Effect.provide(appLayers())),
   )
 }
+
+it.live("numbers this week's sessions and checks off the done one, with Resume on the open one", () =>
+  Effect.gen(function* () {
+    const client = yield* ClimberApi.Client
+    const now = new Date()
+    yield* client.StartTrainingPlan({ climberId, startsOn: dayAt(now.getTime()), baselineGrade: "V6", sessionsPerWeek: 4 })
+    yield* client.StartClimbSession({ sessionId, climberId, plannedWorkout: { cycle: 1, week: 1, slot: 0 } })
+    yield* client.FinishClimbSession({ sessionId, rpe: 6, notes: null })
+    const open = ClimbSessionId.make("s-2")
+    yield* client.StartClimbSession({ sessionId: open, climberId, plannedWorkout: { cycle: 1, week: 1, slot: 2 } })
+    const { play } = yield* mountApp(now.toISOString().slice(0, 10))
+    const slot = (n: number) => HtmlLocator.role("listitem", { name: `Session ${n}` })
+    const buttonIn = (n: number, name: string) => Locator.inside(slot(n), HtmlLocator.role("button", { name }))
+    yield* play.expect(HtmlLocator.role("main")).toHaveText(/1 of 4 sessions done/)
+    yield* play.expect(slot(1)).toHaveText(/4x4s[\s\S]*Done ✓/)
+    yield* play.expect(buttonIn(1, "Start")).toHaveCount(0)
+    yield* play.expect(buttonIn(2, "Start")).toHaveCount(1)
+    yield* play.expect(buttonIn(3, "Resume")).toHaveCount(1)
+    yield* play.expect(buttonIn(4, "Start")).toHaveCount(1)
+    yield* play.click(buttonIn(3, "Resume"))
+    yield* play.expect(HtmlLocator.role("heading", { name: "Session" })).toExist()
+  }).pipe(Effect.scoped, Effect.provide(appLayers())),
+)
 
 it.live("moves focus within a group, keeps a grade selected and supports multiple styles", () =>
   Effect.gen(function* () {
