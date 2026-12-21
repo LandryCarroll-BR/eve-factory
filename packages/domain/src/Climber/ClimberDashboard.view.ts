@@ -10,7 +10,7 @@ import { Grade, hardest } from "../Grade.ts"
 import { mayActFor } from "../mayActFor.ts"
 import { NotYours } from "../NotYours.rejection.ts"
 import { SignedIn } from "../SignedIn.middleware.ts"
-import { Cycle, CycleSettings } from "../Training/Periodization.ts"
+import { Cycle, CycleSettings, nextSettingsAfter } from "../Training/Periodization.ts"
 import { TrainingPlan } from "../Training/TrainingPlan.aggregate.ts"
 import { ClimberId } from "./Climber.id.ts"
 
@@ -116,7 +116,7 @@ const sessionLists = (rows: ReadonlyArray<typeof SessionRow.Type>, weeks: Readon
 export class ClimberDashboard extends Domain.View(
   "ClimberDashboard",
   {
-    version: 2,
+    version: 3,
     from: [ClimbSession, TrainingPlan],
     key: ClimberId,
     middleware: [SignedIn],
@@ -169,7 +169,7 @@ export class ClimberDashboard extends Domain.View(
       },
       CyclePlanned: (d, e) => ({
         ...d,
-        plan: { status: "Active" as const, current: e.cycle, next: e.cycle.settings },
+        plan: { status: "Active" as const, current: e.cycle, next: nextSettingsAfter(e.cycle.settings) },
       }),
       NextCycleAdjusted: (d, e) => ({ ...d, plan: d.plan && { ...d.plan, next: e.settings } }),
       CycleRevised: (d, e) => ({ ...d, plan: d.plan && { ...d.plan, current: e.cycle, next: e.next } }),

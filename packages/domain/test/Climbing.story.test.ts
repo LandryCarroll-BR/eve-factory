@@ -23,11 +23,24 @@ import { CyclePlanned } from "../src/Training/CyclePlanned.event.ts"
 import { CycleEnded } from "../src/Training/EndCycle.command.ts"
 import { EndsInThePast } from "../src/Training/EndsInThePast.rejection.ts"
 import { NoActivePlan } from "../src/Training/NoActivePlan.rejection.ts"
-import { type Cycle, type CycleSettings, DEFAULT_WEEKS, dayOf, generateCycle, isoOf, LATEST_START } from "../src/Training/Periodization.ts"
+import {
+  type Cycle,
+  type CycleSettings,
+  DEFAULT_WEEKS,
+  dayOf,
+  defaultsFor,
+  generateCycle,
+  isoOf,
+  LATEST_START,
+  type LinearSettings,
+  type UndulatingSettings,
+} from "../src/Training/Periodization.ts"
+import { PlanTypeChanged } from "../src/Training/PlanTypeChanged.rejection.ts"
 import { CycleRevised, ReviseCurrentCycle } from "../src/Training/ReviseCurrentCycle.command.ts"
 import { PlanAlreadyActive, StartTrainingPlan } from "../src/Training/StartTrainingPlan.command.ts"
 import { StartsTooEarly } from "../src/Training/StartsTooEarly.rejection.ts"
 import { StopTrainingPlan, TrainingPlanStopped } from "../src/Training/StopTrainingPlan.command.ts"
+import { AlreadyThatType, SwitchPlanType } from "../src/Training/SwitchPlanType.command.ts"
 import { TrainingPlan } from "../src/Training/TrainingPlan.aggregate.ts"
 
 const { advance, clock, given, provide, rejected, replied, then, view, when } = Story
@@ -272,7 +285,7 @@ describe("ClimbSession", () => {
 })
 
 describe("TrainingPlan", () => {
-  const settings = { baselineGrade: "V5", sessionsPerWeek: 3, weeks: DEFAULT_WEEKS } as const
+  const settings = { _tag: "Linear", baselineGrade: "V5", sessionsPerWeek: 3, weeks: DEFAULT_WEEKS } as const
   const cycle1 = generateCycle(1, dayOf("2027-01-04"), settings)
 
   it.effect("starts a cycle, then each cycle starts the next when it ends", () => {
@@ -429,7 +442,7 @@ describe("TrainingPlan", () => {
 })
 
 describe("ReviseCurrentCycle", () => {
-  const settings: CycleSettings = { baselineGrade: "V5", sessionsPerWeek: 3, weeks: DEFAULT_WEEKS }
+  const settings: LinearSettings = { _tag: "Linear", baselineGrade: "V5", sessionsPerWeek: 3, weeks: DEFAULT_WEEKS }
   const start = dayOf("2027-01-04")
   const cycle1 = generateCycle(1, start, settings)
   const startPlan = [
@@ -438,7 +451,7 @@ describe("ReviseCurrentCycle", () => {
     when(new StartTrainingPlan({ climberId: me, startsOn: start, baselineGrade: "V5", sessionsPerWeek: 3 })),
     then(plan, new CyclePlanned({ climberId: me, cycle: cycle1 })),
   ] as const
-  const revise = (to: CycleSettings, startsOn = start) => new ReviseCurrentCycle({ climberId: me, startsOn, ...to })
+  const revise = (to: CycleSettings, startsOn = start) => new ReviseCurrentCycle({ climberId: me, startsOn, settings: to })
   /** Cycle 1 replanned with `revised` from `startsOn`, keeping the workouts of its first `done` weeks. */
   const revised = (revisedSettings: CycleSettings, done: number, startsOn = start): Cycle => {
     const fresh = generateCycle(1, startsOn, revisedSettings)
@@ -552,6 +565,134 @@ describe("ReviseCurrentCycle", () => {
       view(ClimberDashboard, me, { plan: { status: "Active", current: cycle1, next: settings } }),
     ),
   )
+})
+
+describe("Plan types", () => {
+  const start = dayOf("2027-01-04")
+  const linear: LinearSettings = { _tag: "Linear", baselineGrade: "V5", sessionsPerWeek: 3, weeks: DEFAULT_WEEKS }
+  const strength: UndulatingSettings = {
+    _tag: "Undulating",
+    baselineGrade: "V5",
+    sessionsPerWeek: 3,
+    focus: "Strength",
+    blockWeeks: 8,
+    deloadWeeks: 1,
+  }
+  const power: UndulatingSettings = { ...strength, focus: "Power" }
+  const capacity: UndulatingSettings = { ...strength, focus: "Capacity" }
+  const startUndulating = new StartTrainingPlan({
+    climberId: me,
+    startsOn: start,
+    baselineGrade: "V5",
+    sessionsPerWeek: 3,
+    type: "Undulating",
+  })
+
+  it.effect("an undulating plan moves its focus on each cycle", () => {
+    const cycle1 = generateCycle(1, start, strength)
+    const cycle2 = generateCycle(2, cycle1.endsOn, power)
+    const cycle3 = generateCycle(3, cycle2.endsOn, capacity)
+    return story(
+      as(climber("me")),
+      clock("2027-01-03T12:00:00Z"),
+      when(startUndulating),
+      then(plan, new CyclePlanned({ climberId: me, cycle: cycle1 })),
+      view(ClimberDashboard, me, { plan: { status: "Active", current: cycle1, next: power } }),
+      clock(`${isoOf(cycle1.endsOn)}T00:00:00Z`),
+      then(plan, new CycleEnded({ cycleNumber: 1 }), new CyclePlanned({ climberId: me, cycle: cycle2 })),
+      view(ClimberDashboard, me, { plan: { status: "Active", current: cycle2, next: capacity } }),
+      clock(`${isoOf(cycle2.endsOn)}T00:00:00Z`),
+      then(plan, new CycleEnded({ cycleNumber: 2 }), new CyclePlanned({ climberId: me, cycle: cycle3 })),
+    )
+  })
+
+  it.effect("switching type ends the cycle today and starts the new type, and the old end passes quietly", () => {
+    const cycle1 = generateCycle(1, start, linear)
+    const switchedOn = dayOf("2027-02-17")
+    const cycle2 = generateCycle(2, switchedOn, strength)
+    const cycle3 = generateCycle(3, cycle2.endsOn, power)
+    return story(
+      as(climber("me")),
+      clock("2027-01-03T12:00:00Z"),
+      when(new StartTrainingPlan({ climberId: me, startsOn: start, baselineGrade: "V5", sessionsPerWeek: 3 })),
+      then(plan, new CyclePlanned({ climberId: me, cycle: cycle1 })),
+      clock("2027-02-17T12:00:00Z"),
+      when(new SwitchPlanType({ climberId: me, type: "Linear" })),
+      rejected(new AlreadyThatType({ type: "Linear" })),
+      when(new SwitchPlanType({ climberId: me, type: "Undulating" })),
+      then(plan, new CycleEnded({ cycleNumber: 1 }), new CyclePlanned({ climberId: me, cycle: cycle2 })),
+      view(ClimberDashboard, me, { plan: { status: "Active", current: cycle2, next: power } }),
+      // Cycle 1's scheduled end fires, but cycle 2 is current: nothing happens.
+      clock(`${isoOf(cycle1.endsOn)}T00:00:00Z`),
+      then(plan),
+      clock(`${isoOf(cycle2.endsOn)}T00:00:00Z`),
+      then(plan, new CycleEnded({ cycleNumber: 2 }), new CyclePlanned({ climberId: me, cycle: cycle3 })),
+    )
+  })
+
+  it.effect("switching back to linear starts its default cycle today", () => {
+    const today = dayOf("2027-01-20")
+    return story(
+      as(climber("me")),
+      clock("2027-01-03T12:00:00Z"),
+      when(startUndulating),
+      then(plan, new CyclePlanned({ climberId: me, cycle: generateCycle(1, start, strength) })),
+      clock("2027-01-20T09:00:00Z"),
+      when(new SwitchPlanType({ climberId: me, type: "Linear" })),
+      then(
+        plan,
+        new CycleEnded({ cycleNumber: 1 }),
+        new CyclePlanned({ climberId: me, cycle: generateCycle(2, today, defaultsFor("Linear", "V5", 3)) }),
+      ),
+    )
+  })
+
+  it.effect("switching before the cycle has begun keeps its start", () =>
+    story(
+      as(climber("me")),
+      clock("2027-01-01T12:00:00Z"),
+      when(startUndulating),
+      then(plan, new CyclePlanned({ climberId: me, cycle: generateCycle(1, start, strength) })),
+      when(new SwitchPlanType({ climberId: me, type: "Linear" })),
+      then(
+        plan,
+        new CycleEnded({ cycleNumber: 1 }),
+        new CyclePlanned({ climberId: me, cycle: generateCycle(2, start, linear) }),
+      ),
+    ),
+  )
+
+  it.effect("a revision keeps the type, fixes the focus once the block has begun, and keeps the next focus", () => {
+    const cycle1 = generateCycle(1, start, strength)
+    const longer: UndulatingSettings = { ...strength, blockWeeks: 10 }
+    const fresh = generateCycle(1, start, longer)
+    const revised: Cycle = {
+      ...fresh,
+      weeks: fresh.weeks.map((week, i) => (i < 2 ? { ...week, workouts: cycle1.weeks[i]!.workouts } : week)),
+    }
+    return story(
+      as(climber("me")),
+      when(new SwitchPlanType({ climberId: me, type: "Undulating" })),
+      rejected(new NoActivePlan()),
+      clock("2027-01-03T12:00:00Z"),
+      when(startUndulating),
+      then(plan, new CyclePlanned({ climberId: me, cycle: cycle1 })),
+      // Week 3.
+      clock("2027-01-20T12:00:00Z"),
+      when(new ReviseCurrentCycle({ climberId: me, startsOn: start, settings: linear })),
+      rejected(new PlanTypeChanged()),
+      when(new ReviseCurrentCycle({ climberId: me, startsOn: start, settings: capacity })),
+      rejected(new ChangesPastWeeks({ firstEditableWeek: 3 })),
+      when(new ReviseCurrentCycle({ climberId: me, startsOn: start, settings: longer })),
+      then(plan, new CycleRevised({ climberId: me, cycle: revised, next: { ...longer, focus: "Power" } })),
+      // The next block's focus is the climber's to pick.
+      when(new AdjustNextCycle({ climberId: me, block: { focus: "Capacity", blockWeeks: 10, deloadWeeks: 2 } })),
+      then(plan, new NextCycleAdjusted({ settings: { ...longer, focus: "Capacity", deloadWeeks: 2 } })),
+      as(climber("someone-else")),
+      when(new SwitchPlanType({ climberId: me, type: "Linear" })),
+      rejected(new NotYours()),
+    )
+  })
 })
 
 describe("ClimberDashboard", () => {

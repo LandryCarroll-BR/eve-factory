@@ -141,7 +141,11 @@ const weekCard = (h: H, cycle: Cycle, week: Week) =>
       ...week.workouts.map((workout) =>
         h.li.key(String(workout.slot)).children(
           h.div.class("stack").style({ gap: "2px" }).children(
-            h.strong(workoutTitle(workout.type)),
+            h.div.class("row workout-title").children(
+              h.strong(workoutTitle(workout.type)),
+              workout.maintains !== undefined &&
+                h.span.class("tag keep").attr("title", `Keeps ${workout.maintains.toLowerCase()} up while the block trains its focus`).children(`keep · ${workout.maintains.toLowerCase()}`),
+            ),
             h.span.class("muted").children(
               workout.low === workout.high ? workout.low : `${workout.low}–${workout.high}`,
               ` · ${WORKOUTS[workout.type].description}`,
