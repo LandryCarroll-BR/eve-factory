@@ -31,12 +31,39 @@ const layers = Layer.mergeAll(Client, TestHost.layer(), FetchHttpClient.layer, R
 const climberId = ClimberId.make("me")
 const settings = { baselineGrade: "V5", sessionsPerWeek: 3, weeks: DEFAULT_WEEKS } as const
 
+/** The app on the Plan tab. */
+const openApp = Effect.gen(function* () {
+  const client = yield* ClimberApi.Client
+  const today = dayAt(Date.now())
+  const play = yield* HtmlPlay.make(
+    App.pipe(Component.provide(ClimbingUI.layer.pipe(Layer.provide(Layer.succeed(ClimberApi.Client, client))))),
+    Router.props(AppRoute).pipe(Effect.map(({ route }) => ({ route, climberId, seed: "test", today: isoOf(today) }))),
+  )
+  const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
+  return { client, play, button, today, click: (name: string | RegExp) => play.click(button(name)) }
+})
+
+/** The app on the Plan tab, in week 3 of a default undulating cycle (a strength block). */
+const inUndulatingWeekThree = Effect.gen(function* () {
+  const client = yield* ClimberApi.Client
+  const today = dayAt(Date.now())
+  yield* client.StartTrainingPlan({ climberId, startsOn: today, baselineGrade: "V5", sessionsPerWeek: 3, type: "Undulating" })
+  yield* client.ReviseCurrentCycle({
+    climberId,
+    startsOn: today - 14,
+    settings: { _tag: "Undulating", baselineGrade: "V5", sessionsPerWeek: 3, focus: "Strength", blockWeeks: 8, deloadWeeks: 1 },
+  })
+  const app = yield* openApp
+  yield* app.play.expect(HtmlLocator.role("heading", { name: "Cycle 1" })).toExist()
+  return app
+})
+
 /** The app on the Plan tab, in week 7 of a default cycle: the capacity weeks are done. */
 const inWeekSeven = Effect.gen(function* () {
   const client = yield* ClimberApi.Client
   const today = dayAt(Date.now())
   yield* client.StartTrainingPlan({ climberId, startsOn: today, ...settings })
-  yield* client.ReviseCurrentCycle({ climberId, startsOn: today - 42, ...settings })
+  yield* client.ReviseCurrentCycle({ climberId, startsOn: today - 42, settings: { _tag: "Linear", ...settings } })
   const play = yield* HtmlPlay.make(
     App.pipe(Component.provide(ClimbingUI.layer.pipe(Layer.provide(Layer.succeed(ClimberApi.Client, client))))),
     Router.props(AppRoute).pipe(Effect.map(({ route }) => ({ route, climberId, seed: "test", today: isoOf(today) }))),
@@ -70,8 +97,8 @@ it.live("edits phase lengths in a sheet, within 12-17 weeks, keeping finished ph
     yield* play.expect(sheet).toHaveCount(0)
     yield* play.expect(HtmlLocator.role("main")).toHaveText(/Week 7 of 17/)
     const dashboard = yield* client.ClimberDashboard.get(climberId)
-    expect(dashboard?.plan?.current.settings.weeks).toEqual({ ...DEFAULT_WEEKS, power: 7 })
-    expect(dashboard?.plan?.next.weeks).toEqual({ ...DEFAULT_WEEKS, power: 7 })
+    expect(dashboard?.plan?.current.settings).toMatchObject({ weeks: { ...DEFAULT_WEEKS, power: 7 } })
+    expect(dashboard?.plan?.next).toMatchObject({ weeks: { ...DEFAULT_WEEKS, power: 7 } })
   }).pipe(Effect.scoped, Effect.provide(layers)),
 )
 
@@ -102,5 +129,65 @@ it.live("moves the start date, and explains one that would end the cycle in the 
     yield* play.change(HtmlLocator.label("Start date"), isoOf(today - 98))
     yield* play.expect(HtmlLocator.role("alert")).toHaveText(/which has passed/)
     yield* play.expect(HtmlLocator.role("main")).toHaveText(/Week 5 of 14/)
+  }).pipe(Effect.scoped, Effect.provide(layers)),
+)
+
+it.live("sets up an undulating plan from the type picker", () =>
+  Effect.gen(function* () {
+    const { client, play, click } = yield* openApp
+    const undulating = HtmlLocator.role("radio", { name: /Undulating/ })
+    yield* play.expect(HtmlLocator.role("radio", { name: /Linear/ })).toBeChecked()
+    yield* play.expect(HtmlLocator.role("form")).toHaveText(/14-week cycle/)
+    yield* play.click(undulating)
+    yield* play.expect(undulating).toBeChecked()
+    yield* play.expect(HtmlLocator.role("form")).toHaveText(/9-week block/)
+    yield* click("Start plan")
+    yield* play.expect(HtmlLocator.role("heading", { name: "Cycle 1" })).toExist()
+    yield* play.expect(HtmlLocator.label("Type")).toHaveValue("Undulating")
+    const plan = (yield* client.ClimberDashboard.get(climberId))?.plan
+    expect(plan?.current.settings).toMatchObject({ _tag: "Undulating", focus: "Strength", blockWeeks: 8 })
+    expect(plan?.next).toMatchObject({ _tag: "Undulating", focus: "Power" })
+  }).pipe(Effect.scoped, Effect.provide(layers)),
+)
+
+it.live("switches type only after a warning that it ends the cycle today", () =>
+  Effect.gen(function* () {
+    const { client, play, click } = yield* inWeekSeven
+    yield* play.change(HtmlLocator.label("Type"), "Undulating")
+    const dialog = HtmlLocator.role("alertdialog", { name: "Switch to Undulating?" })
+    yield* play.expect(dialog).toHaveText(/ends Cycle 1 today \(week 7 of 14\)/)
+    yield* click("Cancel")
+    yield* play.expect(dialog).toHaveCount(0)
+    expect((yield* client.ClimberDashboard.get(climberId))?.plan?.current.number).toBe(1)
+
+    yield* play.change(HtmlLocator.label("Type"), "Undulating")
+    yield* click("End cycle and switch")
+    yield* play.expect(HtmlLocator.role("status")).toHaveText("Switched to Undulating: cycle 2 starts today.")
+    yield* play.expect(HtmlLocator.role("heading", { name: "Cycle 2" })).toExist()
+    yield* play.expect(HtmlLocator.role("main")).toHaveText(/Week 1 of 9/)
+    const plan = (yield* client.ClimberDashboard.get(climberId))?.plan
+    expect(plan?.current.settings).toMatchObject({ _tag: "Undulating", baselineGrade: "V5", sessionsPerWeek: 3 })
+  }).pipe(Effect.scoped, Effect.provide(layers)),
+)
+
+it.live("keeps an undulating block's focus once it has begun, and picks the next one", () =>
+  Effect.gen(function* () {
+    const { client, play, button, click } = yield* inUndulatingWeekThree
+    yield* play.expect(HtmlLocator.label("Focus")).toBeDisabled()
+    yield* play.change(HtmlLocator.label("Next focus"), "Capacity")
+    yield* play.expect(HtmlLocator.role("status")).toHaveText("Next cycle focuses on capacity.")
+    yield* play.expect(HtmlLocator.role("main")).toHaveText(/focused on capacity/)
+
+    yield* click(/^Block/)
+    const sheet = HtmlLocator.role("dialog", { name: "Block" })
+    yield* play.expect(sheet).toExist()
+    yield* click("More block weeks")
+    yield* click("More block weeks")
+    yield* play.expect(button("More block weeks")).toBeDisabled()
+    yield* click("Save")
+    yield* play.expect(HtmlLocator.role("status")).toHaveText("Block set: 11 weeks.")
+    const plan = (yield* client.ClimberDashboard.get(climberId))?.plan
+    expect(plan?.current.settings).toMatchObject({ focus: "Strength", blockWeeks: 10, deloadWeeks: 1 })
+    expect(plan?.next).toMatchObject({ focus: "Capacity", blockWeeks: 10 })
   }).pipe(Effect.scoped, Effect.provide(layers)),
 )

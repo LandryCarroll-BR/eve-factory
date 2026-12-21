@@ -18,6 +18,7 @@ export class ClimberApi extends Domain.Api(
       "StartTrainingPlan",
       "AdjustNextCycle",
       "ReviseCurrentCycle",
+      "SwitchPlanType",
       "StopTrainingPlan",
     ],
     views: ["ClimberDashboard", "ClimbSessionDetail"],

@@ -22,7 +22,7 @@
     "TrainingPlan": {
       "CycleLengthInRange": {
         "kind": "invariant",
-        "source": "(s) =>\n      s._tag !== \"Active\" || (inRange(s.current.settings.weeks) && inRange(s.next.weeks))"
+        "source": "(s) => s._tag !== \"Active\" || (inRange(s.current.settings) && inRange(s.next))"
       },
       "CyclesOnlyMoveForward": {
         "kind": "transition",
@@ -30,7 +30,7 @@
       },
       "CycleEndsWhenItsWeeksDo": {
         "kind": "invariant",
-        "source": "(s) =>\n      s._tag !== \"Active\" || s.current.endsOn === cycleEnd(s.current.startsOn, s.current.settings.weeks)"
+        "source": "(s) =>\n      s._tag !== \"Active\" || s.current.endsOn === cycleEnd(s.current.startsOn, s.current.settings)"
       }
     },
     "Climbing": {
@@ -44,7 +44,7 @@
       },
       "TrainingPlan.CycleLengthInRange": {
         "kind": "invariant",
-        "source": "(s) =>\n      s._tag !== \"Active\" || (inRange(s.current.settings.weeks) && inRange(s.next.weeks))"
+        "source": "(s) => s._tag !== \"Active\" || (inRange(s.current.settings) && inRange(s.next))"
       },
       "TrainingPlan.CyclesOnlyMoveForward": {
         "kind": "transition",
@@ -64,7 +64,7 @@
       },
       "TrainingPlan.CycleEndsWhenItsWeeksDo": {
         "kind": "invariant",
-        "source": "(s) =>\n      s._tag !== \"Active\" || s.current.endsOn === cycleEnd(s.current.startsOn, s.current.settings.weeks)"
+        "source": "(s) =>\n      s._tag !== \"Active\" || s.current.endsOn === cycleEnd(s.current.startsOn, s.current.settings)"
       }
     }
   }

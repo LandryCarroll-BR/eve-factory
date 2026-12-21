@@ -23,7 +23,7 @@ it.effect("a training plan keeps its rules", () =>
   Verify.aggregate(TrainingPlan, {
     opaque,
     depth: 2,
-    // Every pair of the five commands: more than the default budget.
+    // Every pair of the six commands: more than the default budget.
     budget: 400_000,
     lock: "./Climbing.lock.json",
     require: { proved: ["CycleLengthInRange", "CycleEndsWhenItsWeeksDo", "CyclesOnlyMoveForward"] },
@@ -36,7 +36,8 @@ it.effect(
   () =>
     Verify.model(Climbing, {
       apis: [ClimberApi],
-      budget: 400_000,
+      // Every pair of commands through the Api, six of them on the plan: more than the default budget.
+      budget: 1_200_000,
       // No `story` yet: in @alchemy.run/domain 2.0.0-beta.88, a sequence whose steps all
       // run at one time other than the story's default start (2026-01-01) is replayed
       // without a `clock` step, so StartsTooEarly refuses it on the real model. Pass
@@ -55,5 +56,5 @@ it.effect(
         ],
       },
     }).pipe(Effect.provide(NodeServices.layer)),
-  300_000,
+  600_000,
 )

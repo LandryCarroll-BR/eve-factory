@@ -2,7 +2,13 @@ import { describe, expect, it } from "@effect/vitest"
 import * as Schema from "effect/Schema"
 import {
   Cycle,
+  CycleSettings,
+  cycleLength,
   DEFAULT_WEEKS,
+  defaultsFor,
+  focusSessions,
+  nextSettingsAfter,
+  pastBlockWeeksChanged,
   dayOf,
   generateCycle,
   IsoDate,
@@ -15,7 +21,7 @@ import {
   weekOn,
 } from "../src/Training/Periodization.ts"
 
-const settings = { baselineGrade: "V5", sessionsPerWeek: 3, weeks: DEFAULT_WEEKS } as const
+const settings = { _tag: "Linear", baselineGrade: "V5", sessionsPerWeek: 3, weeks: DEFAULT_WEEKS } as const
 
 describe("Periodization", () => {
   it("defaults to a 14-week cycle: capacity, strength, power, then deload", () => {
@@ -116,5 +122,68 @@ describe("Periodization", () => {
     const later = revisedWeeks(before, start + 14, settings, 1)
     expect(isoOf(later[0]!.startsOn)).toBe("2027-01-18")
     expect(later[0]!.workouts).toEqual(before.weeks[0]!.workouts)
+  })
+
+  describe("undulating", () => {
+    const undulating = defaultsFor("Undulating", "V5", 3)
+    if (undulating._tag !== "Undulating") throw new Error("expected Undulating")
+
+    it("runs a block on one focus, then a deload", () => {
+      expect(undulating).toMatchObject({ focus: "Strength", blockWeeks: 8, deloadWeeks: 1 })
+      const cycle = generateCycle(1, dayOf("2027-01-04"), undulating)
+      expect(cycleLength(undulating)).toBe(9)
+      expect(cycle.weeks.map((w) => w.phase)).toEqual([...Array(8).fill("Strength"), "Deload"])
+      expect(isoOf(cycle.endsOn)).toBe("2027-03-08")
+      expect(cycle.weeks[8]!.workouts.every((w) => w.type === "EasyVolume" && w.maintains === undefined)).toBe(true)
+    })
+
+    it("spends about two thirds of each week on the focus, at least one session", () => {
+      expect([1, 2, 3, 4, 5].map(focusSessions)).toEqual([1, 1, 2, 3, 3])
+      for (const sessionsPerWeek of [1, 2, 3, 4, 5]) {
+        const week = generateCycle(1, dayOf("2027-01-04"), { ...undulating, sessionsPerWeek }).weeks[0]!
+        expect(week.workouts).toHaveLength(sessionsPerWeek)
+        expect(week.workouts.filter((w) => w.maintains === undefined)).toHaveLength(focusSessions(sessionsPerWeek))
+        expect(week.workouts.slice(0, focusSessions(sessionsPerWeek)).map((w) => w.type)).toEqual(
+          ["LimitBouldering", "Projecting", "VolumeCircuit"].slice(0, focusSessions(sessionsPerWeek)),
+        )
+      }
+    })
+
+    it("keeps the other two qualities going, alternating week to week", () => {
+      const weeks = generateCycle(1, dayOf("2027-01-04"), undulating).weeks
+      // Three sessions: one keeps a quality, capacity then power then capacity.
+      expect(weeks.slice(0, 4).map((w) => w.workouts[2]!.maintains)).toEqual(["Capacity", "Power", "Capacity", "Power"])
+      expect(weeks[0]!.workouts[2]).toMatchObject({ type: "FourByFours", low: "V2", high: "V3" })
+      expect(weeks[1]!.workouts[2]).toMatchObject({ type: "PowerBouldering", low: "V4", high: "V6" })
+      // Five sessions: both every week, swapping order.
+      const five = generateCycle(1, dayOf("2027-01-04"), { ...undulating, sessionsPerWeek: 5 }).weeks
+      expect(five[0]!.workouts.slice(3).map((w) => w.maintains)).toEqual(["Capacity", "Power"])
+      expect(five[1]!.workouts.slice(3).map((w) => w.maintains)).toEqual(["Power", "Capacity"])
+    })
+
+    it("moves the focus on each cycle: capacity, strength, power", () => {
+      const after = (focus: "Capacity" | "Strength" | "Power") =>
+        nextSettingsAfter({ ...undulating, focus })
+      expect(after("Capacity")).toMatchObject({ focus: "Strength" })
+      expect(after("Strength")).toMatchObject({ focus: "Power" })
+      expect(after("Power")).toMatchObject({ focus: "Capacity", blockWeeks: 8, deloadWeeks: 1 })
+      expect(nextSettingsAfter(settings)).toBe(settings)
+    })
+
+    it("fixes the focus once a week of the block is done, and never shortens the block below it", () => {
+      expect(pastBlockWeeksChanged(undulating, { ...undulating, focus: "Power" }, 0)).toBeNull()
+      expect(pastBlockWeeksChanged(undulating, { ...undulating, focus: "Power" }, 1)).toBe(2)
+      expect(pastBlockWeeksChanged(undulating, { ...undulating, blockWeeks: 6, deloadWeeks: 2 }, 6)).toBeNull()
+      expect(pastBlockWeeksChanged({ ...undulating, blockWeeks: 6 }, { ...undulating, blockWeeks: 7 }, 7)).toBe(8)
+      expect(pastBlockWeeksChanged(undulating, { ...undulating, blockWeeks: 6 }, 7)).toBe(8)
+    })
+  })
+
+  it("reads settings stored before plan types as Linear, and stores the type from now on", () => {
+    const legacy = { baselineGrade: "V5", sessionsPerWeek: 3, weeks: DEFAULT_WEEKS }
+    expect(Schema.decodeUnknownSync(CycleSettings)(legacy)).toEqual(settings)
+    expect(Schema.encodeSync(CycleSettings)(settings)).toEqual({ _tag: "Linear", ...legacy })
+    const undulating = defaultsFor("Undulating", "V5", 3)
+    expect(Schema.decodeSync(CycleSettings)(Schema.encodeSync(CycleSettings)(undulating))).toEqual(undulating)
   })
 })

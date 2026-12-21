@@ -295,6 +295,14 @@ button:enabled:active { filter: brightness(.93); }
 .list li + li { border-top: 1px solid var(--line); padding-top: 16px; }
 .list li:not(:last-child) { padding-bottom: 16px; }
 .workouts button { flex: none; }
+.workout-title { gap: 8px; flex-wrap: wrap; }
+.tag.keep { font-size: .75rem; font-weight: 500; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; }
+/* Setup: the plan type, one card per option */
+.types { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: var(--subtle); padding: 4px; border-radius: 12px; }
+.type-option { display: grid; gap: 2px; align-content: start; text-align: left; padding: 10px 12px; background: transparent; border-color: transparent; box-shadow: none; font-weight: inherit; height: auto; }
+.type-option .muted { font-size: .82rem; line-height: 1.3; }
+.type-option[data-checked] { background: var(--surface); border-color: var(--line); box-shadow: var(--shadow); }
+.type-option:focus-visible { outline: 2px solid var(--action); outline-offset: 1px; }
 .grade { font-weight: 650; font-size: 1.1rem; min-width: 3ch; }
 .outcome-flash { color: var(--capacity); }
 .outcome-send { color: var(--strength); }

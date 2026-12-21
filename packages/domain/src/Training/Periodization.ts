@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
 import { type Grade, Grade as GradeSchema, offset } from "../Grade.ts"
@@ -76,13 +77,68 @@ export const LATEST_START: Day = LAST_DAY - 7 * MAX_CYCLE_WEEKS
 /** A day a plan's cycle may start on: early enough that it ends within `IsoDate`'s range. */
 export const StartDate = IsoDate.check(Schema.isLessThanOrEqualTo(LATEST_START))
 
-/** What a cycle is generated from. The baseline is the hardest grade the climber sends reliably now. */
-export const CycleSettings = Schema.Struct({
+/** The qualities an undulating block can focus on. */
+export const FOCUSES = ["Capacity", "Strength", "Power"] as const
+export const Focus = Schema.Literals(FOCUSES)
+export type Focus = typeof Focus.Type
+
+/** How long an undulating cycle's block and deload may run: 6-12 weeks together. */
+export const BlockWeeks = Schema.Int.check(Schema.isBetween({ minimum: 6, maximum: 10 }))
+export const DeloadWeeks = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2 }))
+
+/**
+ * A linear cycle: capacity, then strength, then power, then a deload. Settings
+ * stored before plan types existed have no `_tag`, and decode as Linear.
+ */
+export const LinearSettings = Schema.Struct({
+  _tag: Schema.tag("Linear").pipe(Schema.withDecodingDefaultKey(Effect.succeed("Linear" as const))),
   baselineGrade: GradeSchema,
   sessionsPerWeek: SessionsPerWeek,
   weeks: PhaseWeeks,
 })
+export type LinearSettings = typeof LinearSettings.Type
+
+/**
+ * An undulating cycle: one block that trains every quality each week, most
+ * sessions on its focus, then a deload. The focus moves on each cycle.
+ */
+export const UndulatingSettings = Schema.TaggedStruct("Undulating", {
+  baselineGrade: GradeSchema,
+  sessionsPerWeek: SessionsPerWeek,
+  focus: Focus,
+  blockWeeks: BlockWeeks,
+  deloadWeeks: DeloadWeeks,
+})
+export type UndulatingSettings = typeof UndulatingSettings.Type
+
+/** What a cycle is generated from. The baseline is the hardest grade the climber sends reliably now. */
+export const CycleSettings = Schema.Union([LinearSettings, UndulatingSettings])
 export type CycleSettings = typeof CycleSettings.Type
+
+export const PLAN_TYPES = ["Linear", "Undulating"] as const
+export const PlanType = Schema.Literals(PLAN_TYPES)
+export type PlanType = typeof PlanType.Type
+
+/** An undulating plan starts on a strength block of 8 weeks plus a deload week. */
+export const DEFAULT_UNDULATING = { focus: "Strength", blockWeeks: 8, deloadWeeks: 1 } as const
+
+/** A new plan of `type`, with that type's default lengths. */
+export const defaultsFor = (type: PlanType, baselineGrade: Grade, sessionsPerWeek: number): CycleSettings =>
+  type === "Undulating"
+    ? { _tag: "Undulating", baselineGrade, sessionsPerWeek, ...DEFAULT_UNDULATING }
+    : { _tag: "Linear", baselineGrade, sessionsPerWeek, weeks: DEFAULT_WEEKS }
+
+/** How many weeks a cycle with these settings runs. */
+export const cycleLength = (settings: CycleSettings): number =>
+  settings._tag === "Undulating" ? settings.blockWeeks + settings.deloadWeeks : totalWeeks(settings.weeks)
+
+/** The focus after `focus`: capacity, then strength, then power, then capacity again. */
+export const nextFocus = (focus: Focus): Focus =>
+  focus === "Capacity" ? "Strength" : focus === "Strength" ? "Power" : "Capacity"
+
+/** What the cycle after one with these settings is generated from: an undulating plan moves its focus on. */
+export const nextSettingsAfter = (settings: CycleSettings): CycleSettings =>
+  settings._tag === "Undulating" ? { ...settings, focus: nextFocus(settings.focus) } : settings
 
 /** The kinds of workout the template plans. */
 export const WorkoutType = Schema.Literals([
@@ -101,6 +157,8 @@ export const Workout = Schema.Struct({
   type: WorkoutType,
   low: GradeSchema,
   high: GradeSchema,
+  /** In an undulating week, the quality this session keeps up while the block trains its focus. */
+  maintains: Schema.optionalKey(Phase),
 })
 export type Workout = typeof Workout.Type
 
@@ -192,16 +250,71 @@ export const phasesOf = (weeks: PhaseWeeks): ReadonlyArray<Phase> => [
 ]
 
 /** The day after the last week of a cycle that starts on `startsOn`: the next cycle's start. */
-export const cycleEnd = (startsOn: Day, weeks: PhaseWeeks): Day => startsOn + 7 * totalWeeks(weeks)
+export const cycleEnd = (startsOn: Day, settings: CycleSettings): Day => startsOn + 7 * cycleLength(settings)
+
+/** How many of a week's sessions an undulating block spends on its focus: about two thirds, at least one. */
+export const focusSessions = (sessionsPerWeek: number): number => Math.max(1, Math.round((2 * sessionsPerWeek) / 3))
+
+/**
+ * One undulating block week (`index` 0-based): the first sessions cycle through
+ * the focus's workouts, and the rest keep the other two qualities going with
+ * each one's main workout, swapping which comes first every week.
+ */
+const undulatingWorkouts = (settings: UndulatingSettings, index: number): ReadonlyArray<Workout> => {
+  const focused = focusSessions(settings.sessionsPerWeek)
+  const others = FOCUSES.filter((focus) => focus !== settings.focus)
+  return Array.from({ length: settings.sessionsPerWeek }, (_, slot) => {
+    if (slot < focused) {
+      const template = ROTATION[settings.focus][slot % ROTATION[settings.focus].length]!
+      return {
+        slot,
+        type: template.type,
+        low: offset(settings.baselineGrade, template.low),
+        high: offset(settings.baselineGrade, template.high),
+      }
+    }
+    const maintains = others[(index + slot - focused) % 2]!
+    const template = ROTATION[maintains][0]!
+    return {
+      slot,
+      type: template.type,
+      low: offset(settings.baselineGrade, template.low),
+      high: offset(settings.baselineGrade, template.high),
+      maintains,
+    }
+  })
+}
+
+/** The weeks of an undulating cycle: the block on its focus, then the deload weeks. */
+export const undulatingWeeks = (startsOn: Day, settings: UndulatingSettings): ReadonlyArray<Week> =>
+  Array.from({ length: settings.blockWeeks + settings.deloadWeeks }, (_, i) => ({
+    week: i + 1,
+    phase: i < settings.blockWeeks ? settings.focus : ("Deload" as const),
+    startsOn: startsOn + 7 * i,
+    workouts:
+      i < settings.blockWeeks
+        ? undulatingWorkouts(settings, i)
+        : workoutsFor("Deload", settings.baselineGrade, settings.sessionsPerWeek),
+  }))
+
+/** The phase of each week of a cycle with these settings, in order. */
+export const phasesFor = (settings: CycleSettings): ReadonlyArray<Phase> =>
+  settings._tag === "Undulating"
+    ? Array.from({ length: settings.blockWeeks + settings.deloadWeeks }, (_, i) =>
+        i < settings.blockWeeks ? settings.focus : ("Deload" as const),
+      )
+    : phasesOf(settings.weeks)
 
 /** The weeks of a cycle that starts on `startsOn`, each with its phase and workouts. */
 export const cycleWeeks = (startsOn: Day, settings: CycleSettings): ReadonlyArray<Week> =>
-  phasesOf(settings.weeks).map((phase, i) => ({
-    week: i + 1,
-    phase,
-    startsOn: startsOn + 7 * i,
-    workouts: workoutsFor(phase, settings.baselineGrade, settings.sessionsPerWeek),
-  }))
+  settings._tag === "Undulating"
+    ? undulatingWeeks(startsOn, settings)
+    : phasesOf(settings.weeks).map((phase, i) => ({
+        week: i + 1,
+        phase,
+        startsOn: startsOn + 7 * i,
+        workouts: workoutsFor(phase, settings.baselineGrade, settings.sessionsPerWeek),
+      }))
 
 /**
  * Generate cycle `number`, starting on `startsOn`, from its settings.
@@ -211,7 +324,7 @@ export const cycleWeeks = (startsOn: Day, settings: CycleSettings): ReadonlyArra
 export const generateCycle = (number: number, startsOn: Day, settings: CycleSettings): Cycle => ({
   number,
   startsOn,
-  endsOn: cycleEnd(startsOn, settings.weeks),
+  endsOn: cycleEnd(startsOn, settings),
   settings,
   weeks: cycleWeeks(startsOn, settings),
 })
@@ -237,6 +350,21 @@ export const pastWeeksChanged = (before: PhaseWeeks, after: PhaseWeeks, done: nu
     cap(before.capacity + before.strength + before.power) === cap(after.capacity + after.strength + after.power)
   return keeps ? null : Math.max(done, 0) + 1
 }
+
+/**
+ * {@link pastWeeksChanged} for an undulating cycle. Its done weeks keep their
+ * phase when the block, capped at `done`, is as long as it was and, once a
+ * week of the block is done, the focus is unchanged. A new focus then waits
+ * for the next cycle.
+ */
+export const pastBlockWeeksChanged = (
+  before: UndulatingSettings,
+  after: UndulatingSettings,
+  done: number,
+): number | null =>
+  Math.min(before.blockWeeks, done) === Math.min(after.blockWeeks, done) && (done <= 0 || before.focus === after.focus)
+    ? null
+    : Math.max(done, 0) + 1
 
 /**
  * The weeks of a revised cycle: the new layout from `startsOn`, except that

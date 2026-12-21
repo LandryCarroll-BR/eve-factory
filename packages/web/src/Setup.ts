@@ -1,16 +1,21 @@
 import { ClimberId } from "@climb/domain/Climber/Climber.id"
 import { GRADES, Grade } from "@climb/domain/Grade"
-import { DEFAULT_WEEKS, dayOf, PHASES, phasesOf, totalWeeks } from "@climb/domain/Training/Periodization"
+import { cycleLength, dayOf, defaultsFor, PHASES, type PlanType, PLAN_TYPES, phasesFor } from "@climb/domain/Training/Periodization"
 import * as Schema from "effect/Schema"
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Button, Input } from "effect/ui/kit"
+import { Button, Input, RadioGroup } from "effect/ui/kit"
 import { ClimbingUI } from "./Climbing.ts"
 import { describeFailure, phaseClass } from "./format.ts"
 
-const cyclePhases = phasesOf(DEFAULT_WEEKS)
+/** What each type of plan does, in a line. */
+export const PLAN_TYPE_BLURB: Record<PlanType, string> = {
+  Linear: "One quality at a time: capacity, then strength, then power.",
+  Undulating: "Train everything every week, with one focus per block.",
+}
 
 export const SetupMessage = UiSchema.TaggedEnum({
+  SelectedType: { type: Schema.Literals(PLAN_TYPES) },
   SelectedBaseline: { grade: Grade },
   SelectedSessionsPerWeek: { sessionsPerWeek: Schema.Int },
   UpdatedStartsOn: { startsOn: Schema.String },
@@ -27,6 +32,7 @@ export const Setup = Html.component({
   name: "Setup",
   props: Schema.Struct({ climberId: ClimberId, today: Schema.String }),
   model: Schema.Struct({
+    type: Schema.Literals(PLAN_TYPES),
     baselineGrade: Grade,
     sessionsPerWeek: Schema.Int,
     startsOn: Schema.String,
@@ -35,8 +41,9 @@ export const Setup = Html.component({
   }),
   message: SetupMessage,
 }).make({
-  init: ($) => ({ baselineGrade: "V4", sessionsPerWeek: 3, startsOn: $.props.today, busy: false, error: null }),
+  init: ($) => ({ type: "Linear", baselineGrade: "V4", sessionsPerWeek: 3, startsOn: $.props.today, busy: false, error: null }),
   update: {
+    SelectedType: ($, { type }) => $.evolve({ type }),
     SelectedBaseline: ($, { grade }) => $.evolve({ baselineGrade: grade }),
     SelectedSessionsPerWeek: ($, { sessionsPerWeek }) => $.evolve({ sessionsPerWeek }),
     UpdatedStartsOn: ($, { startsOn }) => $.evolve({ startsOn }),
@@ -48,6 +55,7 @@ export const Setup = Html.component({
             startsOn: dayOf($.model.startsOn),
             baselineGrade: $.model.baselineGrade,
             sessionsPerWeek: $.model.sessionsPerWeek,
+            type: $.model.type,
           },
         }).pipe(
           Command.match({
@@ -59,17 +67,37 @@ export const Setup = Html.component({
     SucceededStartPlan: ($) => $.evolve({ busy: false }),
     FailedStartPlan: ($, { reason }) => $.evolve({ busy: false, error: reason }),
   },
-  view: (h, model) =>
-    h.form.class("card stack setup").attr("aria-label", "Start a training plan").on("submit", SetupMessage.SubmittedSetup()).children(
+  view: (h, model) => {
+    const preview = defaultsFor(model.type, model.baselineGrade, model.sessionsPerWeek)
+    const phases = phasesFor(preview)
+    return h.form.class("card stack setup").attr("aria-label", "Start a training plan").on("submit", SetupMessage.SubmittedSetup()).children(
       h.div.class("banner stack").children(
         h.h2("Start a training plan"),
-        h.p.class("muted").children(`Your ${totalWeeks(DEFAULT_WEEKS)}-week cycle repeats after a deload week.`),
+        h.p.class("muted").children(
+          model.type === "Linear"
+            ? `Your ${cycleLength(preview)}-week cycle repeats after a deload week.`
+            : `A ${cycleLength(preview)}-week block, then the focus moves on: strength, power, capacity.`,
+        ),
       ),
-      h.div.class("phases").children(
-        ...PHASES.map((phase) => {
-          const weeks = cyclePhases.filter((entry) => entry === phase).length
+      RadioGroup(h, {
+        key: "type",
+        props: { value: model.type, items: PLAN_TYPES.map((value) => ({ value })), name: "type" },
+        onEmit: { Picked: ({ value }) => SetupMessage.SelectedType({ type: value as PlanType }) },
+        view: (group) =>
+          group.root(h.div.class("types").attr("aria-label", "Plan type")).children(
+            ...PLAN_TYPES.map((type) =>
+              group.radio({ element: h.button.key(type).class("type-option").attr("type", "button"), value: type }).children(
+                h.strong(type),
+                h.span.class("muted").children(PLAN_TYPE_BLURB[type]),
+              ),
+            ),
+          ),
+      }),
+      h.div.class("phases").attr("aria-label", "Phases").children(
+        ...PHASES.filter((phase) => phases.includes(phase)).map((phase) => {
+          const weeks = phases.filter((entry) => entry === phase).length
           return h.div.key(phase).class(phaseClass(phase)).style({ flexGrow: String(weeks) }).children(
-            h.strong(phase),
+            h.strong(model.type === "Undulating" && phase !== "Deload" ? `${phase} focus` : phase),
             h.span.class("muted").children(`${weeks} ${weeks === 1 ? "week" : "weeks"}`),
           )
         }),
@@ -97,5 +125,6 @@ export const Setup = Html.component({
       ),
       Button(h, { props: { type: "submit", disabled: model.busy } }).class("primary").children(model.busy ? "Starting…" : "Start plan"),
       model.error !== null && h.p.attr("role", "alert").children(model.error),
-    ),
+    )
+  },
 })
