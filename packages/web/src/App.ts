@@ -121,15 +121,32 @@ const todayView = (h: H, dashboard: Dashboard, today: string, model: AppModel) =
           ? h.div.class("card").children(
               h.p(`Cycle ${plan.current.number} starts ${shortDay(plan.current.startsOn)}.`),
             )
-          : weekCard(h, plan.current, week),
+          : weekCard(h, dashboard, plan.current, week),
     Button(h, { onPress: AppMessage.ClickedStartSession({ plannedWorkout: null }) })
       .class("wide", !week && open.length === 0 && "primary").children("Start an unplanned session"),
     lastSession(h, dashboard),
   )
 }
 
-const weekCard = (h: H, cycle: Cycle, week: Week) =>
-  h.div.class("card stack").attr("aria-label", "This week").children(
+/** This week's planned slots: which are done, and which have a session open. */
+const slotsOf = (dashboard: Dashboard, cycle: Cycle, week: Week) => {
+  const inWeek = (p: PlannedWorkout | null): p is PlannedWorkout =>
+    p !== null && p.cycle === cycle.number && p.week === week.week
+  const done = new Set(
+    [...dashboard.recent, ...dashboard.older].map((s) => s.plannedWorkout).filter(inWeek).map((p) => p.slot),
+  )
+  const open = new Map<number, ClimbSessionId>()
+  for (const s of dashboard.openSessions) {
+    if (inWeek(s.plannedWorkout)) open.set(s.plannedWorkout.slot, s.sessionId)
+  }
+  return { done, open }
+}
+
+const weekCard = (h: H, dashboard: Dashboard, cycle: Cycle, week: Week) => {
+  const { done, open } = slotsOf(dashboard, cycle, week)
+  const total = week.workouts.length
+  const finished = week.workouts.filter((w) => done.has(w.slot)).length
+  return h.div.class("card stack").attr("aria-label", "This week").children(
     h.div.class("banner stack").children(
       h.div.class("row").children(
         h.h2(`Week ${week.week} of ${cycle.weeks.length}`),
@@ -137,25 +154,34 @@ const weekCard = (h: H, cycle: Cycle, week: Week) =>
       ),
       h.p.class("muted").children(PHASE_BLURB[week.phase]),
     ),
+    h.p.class("muted week-progress").children(`${finished} of ${total} sessions done`),
     h.ul.class("list workouts").children(
-      ...week.workouts.map((workout) =>
-        h.li.key(String(workout.slot)).children(
+      ...week.workouts.map((workout) => {
+        const isDone = done.has(workout.slot)
+        const openId = open.get(workout.slot)
+        return h.li.key(String(workout.slot)).class(isDone && "done").attr("aria-label", `Session ${workout.slot + 1}`).children(
           h.div.class("stack").style({ gap: "2px" }).children(
+            h.span.class("session-no").children(`Session ${workout.slot + 1}`),
             h.strong(workoutTitle(workout.type)),
             h.span.class("muted").children(
               workout.low === workout.high ? workout.low : `${workout.low}–${workout.high}`,
               ` · ${WORKOUTS[workout.type].description}`,
             ),
           ),
-          Button(h, {
-            onPress: AppMessage.ClickedStartSession({
-              plannedWorkout: { cycle: cycle.number, week: week.week, slot: workout.slot },
-            }),
-          }).class("primary").children("Start"),
-        ),
-      ),
+          isDone
+            ? h.span.class("tag done").children("Done ✓")
+            : openId !== undefined
+              ? Button(h, { onPress: AppMessage.ClickedResume({ sessionId: openId }) }).class("primary").children("Resume")
+              : Button(h, {
+                  onPress: AppMessage.ClickedStartSession({
+                    plannedWorkout: { cycle: cycle.number, week: week.week, slot: workout.slot },
+                  }),
+                }).class("primary").children("Start"),
+        )
+      }),
     ),
   )
+}
 
 const lastSession = (h: H, dashboard: Dashboard) => {
   const last = dashboard.recent[0]

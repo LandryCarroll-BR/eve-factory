@@ -295,6 +295,10 @@ button:enabled:active { filter: brightness(.93); }
 .list li + li { border-top: 1px solid var(--line); padding-top: 16px; }
 .list li:not(:last-child) { padding-bottom: 16px; }
 .workouts button { flex: none; }
+.workouts li.done > .stack { opacity: .55; }
+.session-no { color: var(--muted); font-size: .75rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.week-progress { margin-bottom: -4px; }
+.tag.done { flex: none; padding: 4px 10px; border-radius: 20px; background: var(--subtle); color: var(--capacity); font-size: .87rem; font-weight: 600; }
 .grade { font-weight: 650; font-size: 1.1rem; min-width: 3ch; }
 .outcome-flash { color: var(--capacity); }
 .outcome-send { color: var(--strength); }
