@@ -531,9 +531,13 @@ it.effect("guides a 4x4 round by round, rests between rounds, and resumes after 
       }
       yield* click("Fell")
       yield* play.expect(timer).toHaveText(/3:30/)
-      // Resting takes over the card: what's next, and no Sent or Fell until the rest is done.
+      // The rest controls belong to the rest stage, not the climbing action bar.
+      const rest = Locator.className("rest-stage")
+      const actionBar = Locator.className("action-bar")
       yield* play.expect(HtmlLocator.role("region", { name: "Workout" })).toHaveText(/Next #1 V4/)
-      yield* play.expect(button("Sent")).toHaveCount(0)
+      yield* play.expect(Locator.inside(rest, button("+30s"))).toExist()
+      yield* play.expect(Locator.inside(rest, button("Skip"))).toExist()
+      yield* play.expect(actionBar).toHaveCount(0)
       yield* TestClock.adjust("1 second")
       yield* play.expect(timer).toHaveText(/3:29/)
       yield* click("+30s")
@@ -541,7 +545,8 @@ it.effect("guides a 4x4 round by round, rests between rounds, and resumes after 
       yield* click("Skip")
       yield* play.expect(timer).toHaveCount(0)
       yield* play.expect(HtmlLocator.role("heading", { name: "Round 2/4" })).toExist()
-      yield* play.expect(button("Sent")).toHaveCount(1)
+      yield* play.expect(rest).toHaveCount(0)
+      yield* play.expect(Locator.inside(actionBar, button("Sent"))).toExist()
       // A logged problem's grade is fixed.
       yield* play.expect(button("Easier problem 1")).toHaveCount(0)
     }).pipe(Effect.scoped)
