@@ -14,13 +14,14 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as Layer from "effect/Layer"
+import * as TestClock from "effect/testing/TestClock"
 import { Component, Router } from "effect/ui"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { expect } from "vitest"
 import { App, AppRoute, appRouterOptions } from "../src/App.ts"
 import { ClimbingUI } from "../src/Climbing.ts"
-import { LogSession } from "../src/LogSession.ts"
+import { LogSession, type PlannedSession } from "../src/LogSession.ts"
 
 /** The whole model in memory, with every call signed in as the climber. */
 const Client = ClimberApi.layerClientInProcess.pipe(
@@ -33,6 +34,8 @@ const Client = ClimberApi.layerClientInProcess.pipe(
 )
 
 const sessionId = ClimbSessionId.make("s-1")
+/** What the last log did. `<output>` is a status too, so find it by its class. */
+const loggedStatus = Locator.attr("class", "status")
 
 const testLayers = Layer.mergeAll(Client, TestHost.layer(), FetchHttpClient.layer)
 const router = (history = Router.memoryHistory()) => Router.memory({ ...appRouterOptions, history })
@@ -47,11 +50,16 @@ const mountApp = (today = "2027-01-05") => Effect.gen(function* () {
   )
   const button = (name: string) => HtmlLocator.role("button", { name })
   const click = (name: string) => play.click(button(name))
+  /** Pick an action from the page's ⋯ menu. */
+  const menu = (name: string) => Effect.gen(function* () {
+    yield* click("More actions")
+    yield* play.click(HtmlLocator.role("menuitem", { name }))
+  })
   const section = (name: string) => Effect.gen(function* () {
     yield* play.expect(HtmlLocator.role("heading", { name: name === "Log" ? "Session" : name })).toExist()
     yield* play.expect(button(name)).toHaveAttribute("aria-current", "page")
   })
-  return { play, click, section }
+  return { play, click, menu, section }
 })
 
 // Memory history sees the path inside the browser's hash.
@@ -124,18 +132,18 @@ it.live("keeps content and feedback aligned across tab clicks, Back and Forward"
   return Effect.gen(function* () {
     const client = yield* ClimberApi.Client
     yield* client.StartTrainingPlan({ climberId, startsOn: dayAt(Date.now()), baselineGrade: "V4", sessionsPerWeek: 3 })
-    const { play, click, section } = yield* mountApp()
+    const { play, click, menu, section } = yield* mountApp()
     const check = (tab: string, content: RegExp) => Effect.gen(function* () {
       yield* section(tab)
       yield* play.expect(HtmlLocator.role("main")).toHaveText(content)
       yield* play.expect(HtmlLocator.role("alert")).toHaveCount(0)
-      yield* click("Send feedback")
+      yield* menu("Send feedback")
       yield* play.type(HtmlLocator.label("What would make Climb Log better?"), "Test note")
       yield* click("Send")
       yield* play.expect(HtmlLocator.role("status")).toHaveText(/Filed as #42/)
       expect(sent.shift()).toEqual({ text: "Test note", tab })
       // Leave an error visible to check the next navigation clears it.
-      yield* click("Send feedback")
+      yield* menu("Send feedback")
       yield* click("Send")
       yield* play.expect(HtmlLocator.role("alert")).toHaveText("Write something first.")
     })
@@ -176,13 +184,14 @@ for (const afterBack of [false, true]) {
 
       // A fresh router reads the same Plan entry, including any saved model.
       yield* Effect.gen(function* () {
-        const { play, click, section } = yield* mountApp()
+        const { play, click, menu, section } = yield* mountApp()
         yield* section("Plan")
         yield* play.expect(HtmlLocator.role("button", { name: "Log" })).toHaveCount(0)
         yield* click("Today")
         yield* click("Resume")
         yield* section("Log")
-        yield* click("Delete session")
+        yield* menu("Delete session")
+        yield* play.expect(HtmlLocator.role("alertdialog", { name: "Delete this session?" })).toExist()
         history.go(-1)
         yield* section("Plan")
         yield* click("Log")
@@ -196,7 +205,7 @@ for (const finish of [true, false]) {
   it.live(`keeps Log temporary and routes after ${finish ? "finish" : "delete"}`, () => {
     const history = Router.memoryHistory("/plan")
     return Effect.gen(function* () {
-      const { play, click, section } = yield* mountApp()
+      const { play, click, menu, section } = yield* mountApp()
       yield* click("Just log a session")
       yield* section("Log")
       yield* click("Plan")
@@ -209,15 +218,23 @@ for (const finish of [true, false]) {
       yield* click("Log")
       yield* section("Log")
       if (finish) {
-        yield* click("Finish session")
+        yield* menu("Finish session")
+        yield* play.expect(HtmlLocator.role("dialog", { name: "Finish session" })).toExist()
         yield* click("Save session")
       } else {
-        yield* click("Delete session")
+        yield* menu("Delete session")
         yield* click("Confirm delete")
       }
-      yield* section(finish ? "Progress" : "Today")
-      yield* play.expect(HtmlLocator.role("status")).toHaveText(finish ? "Session saved." : "Session deleted.")
-      expect(history.entries()).toEqual(["/plan", "/", "/plan", finish ? "/progress" : "/"])
+      if (finish) {
+        // Finishing ends on the session's recap, under Progress.
+        yield* play.expect(HtmlLocator.role("heading", { name: "Session recap" })).toExist()
+        yield* play.expect(HtmlLocator.role("button", { name: "Progress" })).toHaveAttribute("aria-current", "page")
+        yield* play.expect(HtmlLocator.role("region", { name: "Session summary" })).toHaveText(/Unplanned session[\s\S]*RPE 7/)
+      } else {
+        yield* section("Today")
+        yield* play.expect(HtmlLocator.role("status")).toHaveText("Session deleted.")
+      }
+      expect(history.entries()).toEqual(["/plan", "/", "/plan", finish ? "/sessions/test%3A0" : "/"])
       history.go(-1)
       yield* section("Plan")
       yield* play.expect(HtmlLocator.role("button", { name: "Log" })).toHaveCount(0)
@@ -288,6 +305,116 @@ it.live("numbers this week's sessions and checks off the done one, with Resume o
   }).pipe(Effect.scoped, Effect.provide(appLayers())),
 )
 
+// Session recap
+
+const recapHeading = HtmlLocator.role("heading", { name: "Session recap" })
+const bestRibbon = Locator.attr("class", "best-ribbon")
+
+it.live("ends a planned session on its recap: totals, grades, and where it leaves the week", () =>
+  Effect.gen(function* () {
+    const client = yield* ClimberApi.Client
+    const now = new Date()
+    yield* client.StartTrainingPlan({ climberId, startsOn: dayAt(now.getTime()), baselineGrade: "V5", sessionsPerWeek: 3 })
+    yield* client.StartClimbSession({ sessionId, climberId, plannedWorkout: { cycle: 1, week: 1, slot: 0 } })
+    for (const [i, grade, outcome, attempts] of [[0, "V3", "Flash", 1], [1, "V4", "Send", 3], [2, "V4", "Project", 2]] as const) {
+      yield* client.LogProblem({ sessionId, problem: { problemId: ProblemId.make(`p-${i}`), grade, attempts, outcome, styles: ["Crimp"] } })
+    }
+    const history = Router.memoryHistory()
+    yield* Effect.gen(function* () {
+      const { play, click, menu } = yield* mountApp(now.toISOString().slice(0, 10))
+      yield* play.click(Locator.inside(HtmlLocator.role("listitem", { name: "Session 1" }), HtmlLocator.role("button", { name: "Resume" })))
+      yield* menu("Finish session")
+      yield* click("Save session")
+      yield* play.expect(recapHeading).toExist()
+      expect(history.current().url).toBe("/sessions/s-1")
+      yield* play.expect(HtmlLocator.role("region", { name: "Session summary" })).toHaveText(/4x4s[\s\S]*Capacity[\s\S]*RPE 7/)
+      yield* play.expect(HtmlLocator.role("region", { name: "Totals" })).toHaveText(/2\/3\s*sent[\s\S]*V4\s*hardest[\s\S]*6\s*attempts[\s\S]*67%/)
+      yield* play.expect(HtmlLocator.role("listitem", { name: "V4: 0 flashed, 1 sent, 1 not sent" })).toExist()
+      const plan = HtmlLocator.role("region", { name: "Your plan" })
+      yield* play.expect(plan).toHaveText(/Week 1 of 14[\s\S]*1 of 3 sessions this week/)
+      yield* play.expect(Locator.inside(plan, HtmlLocator.role("listitem", { name: "Session 1" }))).toHaveText(/This session/)
+      yield* play.expect(plan).toHaveText(/Next: Volume circuit, V1–V3/)
+      yield* play.expect(HtmlLocator.role("region", { name: "Notes" })).toHaveText(/Crimp ×3/)
+      // A first session is nobody's best yet.
+      yield* play.expect(bestRibbon).toHaveCount(0)
+      yield* click("Done")
+      yield* play.expect(HtmlLocator.role("heading", { name: "Today" })).toExist()
+    }).pipe(Effect.scoped, Effect.provide(router(history)))
+  }).pipe(Effect.provide(testLayers)),
+)
+
+it.live("reloads a recap, marks a new hardest send, and opens from Progress", () =>
+  Effect.gen(function* () {
+    const client = yield* ClimberApi.Client
+    const finish = (id: ClimbSessionId, grade: "V4" | "V6") => Effect.gen(function* () {
+      yield* client.StartClimbSession({ sessionId: id, climberId, plannedWorkout: null })
+      yield* client.LogProblem({ sessionId: id, problem: { problemId: ProblemId.make(`${id}-p`), grade, attempts: 2, outcome: "Send", styles: [] } })
+      yield* client.FinishClimbSession({ sessionId: id, rpe: 8, notes: "Felt strong" })
+    })
+    yield* finish(ClimbSessionId.make("s-0"), "V4")
+    yield* finish(sessionId, "V6")
+    const history = Router.memoryHistory("/sessions/s-1")
+    yield* Effect.gen(function* () {
+      const { play } = yield* mountApp()
+      yield* play.expect(recapHeading).toExist()
+      yield* play.expect(HtmlLocator.role("region", { name: "Session summary" })).toHaveText(/New hardest send · V6/)
+      yield* play.expect(HtmlLocator.role("region", { name: "Notes" })).toHaveText(/Felt strong/)
+      yield* play.expect(HtmlLocator.role("region", { name: "This week" })).toHaveText(/2\s*sessions/)
+    }).pipe(Effect.scoped, Effect.provide(router(history)))
+
+    // The older session's row in Progress opens its recap, with no best.
+    yield* Effect.gen(function* () {
+      const { play, click } = yield* mountApp()
+      yield* click("Progress")
+      yield* play.click(HtmlLocator.role("button", { name: /1\/1 sent · V4/ }))
+      yield* play.expect(recapHeading).toExist()
+      yield* play.expect(bestRibbon).toHaveCount(0)
+      expect(history.current().url).toBe("/sessions/s-0")
+    }).pipe(Effect.scoped, Effect.provide(router(history)))
+  }).pipe(Effect.provide(testLayers)),
+)
+
+it.live("deletes a session from its recap and goes back to Progress", () =>
+  Effect.gen(function* () {
+    const client = yield* ClimberApi.Client
+    yield* client.StartClimbSession({ sessionId, climberId, plannedWorkout: null })
+    yield* client.FinishClimbSession({ sessionId, rpe: 5, notes: null })
+    const history = Router.memoryHistory("/sessions/s-1")
+    yield* Effect.gen(function* () {
+      const { play, click, menu } = yield* mountApp()
+      yield* play.expect(recapHeading).toExist()
+      yield* menu("Delete session")
+      yield* click("Confirm delete")
+      yield* play.expect(HtmlLocator.role("heading", { name: "Progress" })).toExist()
+      yield* play.expect(HtmlLocator.role("status")).toHaveText("Session deleted.")
+      expect(history.current().url).toBe("/progress")
+    }).pipe(Effect.scoped, Effect.provide(router(history)))
+  }).pipe(Effect.provide(testLayers)),
+)
+
+for (const [label, started] of [["an unknown", false], ["an open", true]] as const) {
+  it.live(`shows ${label} session's recap URL without a recap`, () =>
+    Effect.gen(function* () {
+      const client = yield* ClimberApi.Client
+      if (started) yield* client.StartClimbSession({ sessionId, climberId, plannedWorkout: null })
+      const history = Router.memoryHistory("/sessions/s-1")
+      yield* Effect.gen(function* () {
+        const { play, click, section } = yield* mountApp()
+        yield* play.expect(recapHeading).toExist()
+        if (started) {
+          yield* play.expect(HtmlLocator.role("main")).toHaveText(/Still in progress/)
+          yield* click("Resume")
+          yield* section("Log")
+        } else {
+          yield* play.expect(HtmlLocator.role("main")).toHaveText(/Session not found/)
+          yield* click("Back to Today")
+          yield* section("Today")
+        }
+      }).pipe(Effect.scoped, Effect.provide(router(history)))
+    }).pipe(Effect.provide(testLayers)),
+  )
+}
+
 it.live("moves focus within a group, keeps a grade selected and supports multiple styles", () =>
   Effect.gen(function* () {
     const { play, click } = yield* mountApp()
@@ -316,7 +443,7 @@ it.live("logs a problem, and the session list shows it", () =>
       LogSession.pipe(
         Component.provide(ClimbingUI.layer.pipe(Layer.provide(Layer.succeed(ClimberApi.Client, client)))),
       ),
-      { sessionId, seed: "test" },
+      { sessionId, seed: "test", planned: null, sheet: false, finishing: false, circuitSheet: false },
     )
     yield* play.click(HtmlLocator.role("button", { name: "V5" }))
     yield* play.click(HtmlLocator.role("button", { name: "More attempts" }))
@@ -326,5 +453,292 @@ it.live("logs a problem, and the session list shows it", () =>
     yield* play.expect(HtmlLocator.role("list", { name: "Logged problems" })).toHaveText(/V5\s*Sent\s*3 tries · Crimp/)
     // Ready for the next problem: same grade, back to a flash.
     yield* play.expect(HtmlLocator.role("button", { name: "Log V5 flash" })).toHaveText("Log V5 flash")
+    yield* play.expect(loggedStatus).toHaveText("Logged V5 · sent")
+    yield* play.click(HtmlLocator.role("button", { name: "V6" }))
+    yield* play.expect(loggedStatus).toHaveCount(0)
   }).pipe(Effect.scoped, Effect.provide(testLayers)),
+)
+
+// Guided workouts
+
+const mountLog = (planned: PlannedSession) => Effect.gen(function* () {
+  const client = yield* ClimberApi.Client
+  const play = yield* HtmlPlay.make(
+    LogSession.pipe(Component.provide(ClimbingUI.layer.pipe(Layer.provide(Layer.succeed(ClimberApi.Client, client))))),
+    { sessionId, seed: "test", planned, sheet: false, finishing: false, circuitSheet: false },
+  )
+  const button = (name: string) => HtmlLocator.role("button", { name })
+  return { play, click: (name: string) => play.click(button(name)), button }
+})
+
+const startSession = Effect.gen(function* () {
+  const client = yield* ClimberApi.Client
+  yield* client.StartClimbSession({ sessionId, climberId, plannedWorkout: { cycle: 1, week: 1, slot: 0 } })
+  return client
+})
+
+const fourByFours: PlannedSession = {
+  workout: { slot: 0, type: "FourByFours", low: "V3", high: "V4" },
+  phase: "Capacity",
+  baseline: "V6",
+}
+
+it.effect("guides a 4x4 round by round, rests between rounds, and resumes after a reload", () =>
+  Effect.gen(function* () {
+    const client = yield* startSession
+    yield* Effect.gen(function* () {
+      const { play, click, button } = yield* mountLog(fourByFours)
+      const timer = HtmlLocator.role("timer", { name: "Rest" })
+      yield* play.expect(HtmlLocator.role("region", { name: "Workout" })).toHaveText(/4x4s[\s\S]*V3–V4/)
+      yield* play.expect(HtmlLocator.role("heading", { name: "Round 1/4" })).toExist()
+      yield* click("Harder problem 1")
+      yield* play.expect(HtmlLocator.role("listitem", { name: "Problem 1" })).toHaveText(/V4/)
+      for (let i = 0; i < 3; i++) {
+        yield* click("Sent")
+        yield* play.expect(timer).toHaveCount(0)
+      }
+      yield* click("Fell")
+      yield* play.expect(timer).toHaveText(/3:30/)
+      // Resting takes over the card: what's next, and no Sent or Fell until the rest is done.
+      yield* play.expect(HtmlLocator.role("region", { name: "Workout" })).toHaveText(/Next #1 V4/)
+      yield* play.expect(button("Sent")).toHaveCount(0)
+      yield* TestClock.adjust("1 second")
+      yield* play.expect(timer).toHaveText(/3:29/)
+      yield* click("+30s")
+      yield* play.expect(timer).toHaveText(/3:59/)
+      yield* click("Skip")
+      yield* play.expect(timer).toHaveCount(0)
+      yield* play.expect(HtmlLocator.role("heading", { name: "Round 2/4" })).toExist()
+      yield* play.expect(button("Sent")).toHaveCount(1)
+      // A logged problem's grade is fixed.
+      yield* play.expect(button("Easier problem 1")).toHaveCount(0)
+    }).pipe(Effect.scoped)
+
+    const detail = yield* client.ClimbSessionDetail.get(sessionId)
+    expect(detail?.problems.map((p) => [p.grade, p.attempts, p.outcome])).toEqual([
+      ["V4", 1, "Flash"], ["V3", 1, "Flash"], ["V4", 1, "Flash"], ["V4", 1, "Project"],
+    ])
+
+    // A fresh mount reads the round back from the logged problems.
+    const { play } = yield* mountLog(fourByFours)
+    yield* play.expect(HtmlLocator.role("heading", { name: "Round 2/4" })).toExist()
+    yield* play.expect(HtmlLocator.role("listitem", { name: "Problem 1" })).toHaveText(/V4\s*1 lap · sent/)
+  }).pipe(Effect.scoped, Effect.provide(testLayers)),
+)
+
+it.effect("finishes a 4x4 after four rounds", () =>
+  Effect.gen(function* () {
+    yield* startSession
+    const { play, click } = yield* mountLog(fourByFours)
+    for (let i = 0; i < 16; i++) {
+      yield* click("Sent")
+      if (i % 4 === 3 && i < 15) yield* click("Skip")
+    }
+    yield* play.expect(HtmlLocator.role("timer")).toHaveCount(0)
+    yield* play.expect(HtmlLocator.role("status")).toHaveText(/Workout done/)
+    yield* play.expect(HtmlLocator.role("button", { name: "Sent" })).toHaveCount(0)
+    yield* play.expect(HtmlLocator.role("button", { name: "Finish session" })).toHaveCount(1)
+  }).pipe(Effect.scoped, Effect.provide(testLayers)),
+)
+
+it.effect("works a limit problem attempt by attempt, with rest after each", () =>
+  Effect.gen(function* () {
+    const client = yield* startSession
+    const { play, click } = yield* mountLog({
+      workout: { slot: 0, type: "LimitBouldering", low: "V5", high: "V6" },
+      phase: "Strength",
+      baseline: "V6",
+    })
+    const timer = HtmlLocator.role("timer", { name: "Rest" })
+    yield* play.expect(HtmlLocator.role("heading", { name: "Problem 1" })).toExist()
+    yield* play.expect(HtmlLocator.role("button", { name: "V6" })).toHaveAttribute("aria-pressed", "true")
+    yield* click("Fell")
+    yield* play.expect(timer).toHaveText(/4:00/)
+    yield* play.expect(HtmlLocator.role("region", { name: "Workout" })).toHaveText(/Next Attempt 2 · V6/)
+    yield* TestClock.adjust("4 minutes")
+    yield* play.expect(timer).toHaveCount(0)
+    yield* play.expect(HtmlLocator.role("status")).toHaveText("Go!")
+    yield* play.expect(HtmlLocator.role("heading", { name: "Attempt 2" })).toExist()
+    yield* click("Fell")
+    yield* play.expect(HtmlLocator.role("status")).toHaveCount(0)
+    yield* click("Skip")
+    yield* click("Sent")
+    yield* click("Skip")
+    yield* play.expect(HtmlLocator.role("heading", { name: "Problem 2" })).toExist()
+    const detail = yield* client.ClimbSessionDetail.get(sessionId)
+    expect(detail?.problems).toMatchObject([{ grade: "V6", attempts: 3, outcome: "Send" }])
+
+    // Moving on from an unsent problem leaves it a project.
+    yield* click("V7")
+    yield* click("Fell")
+    yield* click("Skip")
+    yield* click("New problem")
+    yield* play.expect(HtmlLocator.role("heading", { name: "Problem 3" })).toExist()
+  }).pipe(Effect.scoped, Effect.provide(testLayers)),
+)
+
+it.effect("counts a volume circuit toward its target, with no rest timer", () =>
+  Effect.gen(function* () {
+    yield* startSession
+    const { play, click } = yield* mountLog({
+      workout: { slot: 1, type: "VolumeCircuit", low: "V2", high: "V4" },
+      phase: "Capacity",
+      baseline: "V6",
+    })
+    yield* play.expect(HtmlLocator.role("heading", { name: "0/15" })).toExist()
+    yield* click("V3")
+    yield* click("Sent")
+    yield* click("Fell")
+    yield* play.expect(HtmlLocator.role("heading", { name: "2/15" })).toExist()
+    yield* play.expect(HtmlLocator.role("timer")).toHaveCount(0)
+    // The session list stays tucked away until opened.
+    const loggedList = HtmlLocator.role("list", { name: "Logged problems" })
+    yield* play.expect(loggedList).toHaveCount(0)
+    yield* play.expect(HtmlLocator.role("list", { name: "Logged problems", hidden: true })).toHaveText(/V3\s*Project[\s\S]*V3\s*Flash/)
+  }).pipe(Effect.scoped, Effect.provide(testLayers)),
+)
+
+it.effect("swaps Fell and Sent for the end actions once a volume circuit reaches its target", () =>
+  Effect.gen(function* () {
+    yield* startSession
+    const { play, click } = yield* mountLog({
+      workout: { slot: 1, type: "VolumeCircuit", low: "V2", high: "V4" },
+      phase: "Capacity",
+      baseline: "V6",
+    })
+    for (let i = 0; i < 14; i++) yield* click(i === 0 ? "Fell" : "Sent")
+    yield* play.expect(HtmlLocator.role("heading", { name: "14/15" })).toExist()
+    yield* play.expect(HtmlLocator.role("button", { name: "Add a circuit" })).toHaveCount(0)
+    yield* play.expect(HtmlLocator.role("button", { name: "Finish session" })).toHaveCount(0)
+    yield* click("Sent")
+    yield* play.expect(HtmlLocator.role("heading", { name: "15/15" })).toExist()
+    yield* play.expect(HtmlLocator.role("status")).toHaveText(/Workout done/)
+    yield* play.expect(HtmlLocator.role("region", { name: "Workout" })).toHaveText(/15 problems · 14 sent/)
+    yield* play.expect(HtmlLocator.role("button", { name: "Add a circuit" })).toHaveCount(1)
+    yield* play.expect(HtmlLocator.role("button", { name: "Finish session" })).toHaveCount(1)
+    yield* play.expect(HtmlLocator.role("button", { name: "Sent" })).toHaveCount(0)
+    yield* play.expect(HtmlLocator.role("button", { name: "Fell" })).toHaveCount(0)
+  }).pipe(Effect.scoped, Effect.provide(testLayers)),
+)
+
+it.live("starting a planned 4x4 from Today opens the guided view", () =>
+  Effect.gen(function* () {
+    const client = yield* ClimberApi.Client
+    const now = new Date()
+    yield* client.StartTrainingPlan({ climberId, startsOn: dayAt(now.getTime()), baselineGrade: "V6", sessionsPerWeek: 4 })
+    const { play } = yield* mountApp(now.toISOString().slice(0, 10))
+    yield* play.click(Locator.inside(HtmlLocator.role("listitem", { name: "Session 1" }), HtmlLocator.role("button", { name: "Start" })))
+    yield* play.expect(HtmlLocator.role("heading", { name: "Session" })).toExist()
+    yield* play.expect(HtmlLocator.role("heading", { name: "4x4s" })).toExist()
+    yield* play.expect(HtmlLocator.role("heading", { name: "Round 1/4" })).toExist()
+    // The Log screen mounts before the dashboard knows the planned workout: its grades still follow the plan.
+    yield* play.expect(HtmlLocator.role("listitem", { name: "Problem 1" })).toHaveText(/V3/)
+    yield* play.expect(HtmlLocator.role("listitem", { name: "Problem 4" })).toHaveText(/V4/)
+    yield* play.expect(HtmlLocator.role("heading", { name: "Log a problem" })).toHaveCount(0)
+  }).pipe(Effect.scoped, Effect.provide(appLayers())),
+)
+
+it.live("keeps feedback and sign out in the ⋯ menu on every tab", () =>
+  Effect.gen(function* () {
+    const { play, click } = yield* mountApp()
+    const items = HtmlLocator.role("menuitem")
+    yield* click("More actions")
+    yield* play.expect(items).toHaveCount(2)
+    yield* play.expect(HtmlLocator.role("menuitem", { name: "Send feedback" })).toExist()
+    yield* play.expect(HtmlLocator.role("menuitem", { name: "Sign out" })).toExist()
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Send feedback" }))
+    yield* play.expect(HtmlLocator.role("dialog", { name: "Send feedback" })).toExist()
+    yield* click("Cancel")
+    yield* play.expect(HtmlLocator.role("dialog", { name: "Send feedback" })).toHaveCount(0)
+  }).pipe(Effect.scoped, Effect.provide(appLayers())),
+)
+
+it.live("logs a different problem from the ⋯ menu in a sheet, then says what it logged", () =>
+  Effect.gen(function* () {
+    const client = yield* ClimberApi.Client
+    const now = new Date()
+    yield* client.StartTrainingPlan({ climberId, startsOn: dayAt(now.getTime()), baselineGrade: "V6", sessionsPerWeek: 4 })
+    const { play, click, menu } = yield* mountApp(now.toISOString().slice(0, 10))
+    yield* play.click(Locator.inside(HtmlLocator.role("listitem", { name: "Session 1" }), HtmlLocator.role("button", { name: "Start" })))
+    yield* play.expect(HtmlLocator.role("heading", { name: "Round 1/4" })).toExist()
+    // Only the done card offers Finish on the page; the rest is in the menu.
+    yield* play.expect(HtmlLocator.role("button", { name: "Finish session" })).toHaveCount(0)
+    yield* play.expect(HtmlLocator.role("button", { name: "Log a different problem" })).toHaveCount(0)
+    yield* click("More actions")
+    for (const name of ["Log a different problem", "Finish session", "Delete session", "Send feedback", "Sign out"]) {
+      yield* play.expect(HtmlLocator.role("menuitem", { name })).toExist()
+    }
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Log a different problem" }))
+    const sheet = HtmlLocator.role("dialog", { name: "Another problem" })
+    yield* play.expect(sheet).toExist()
+    yield* play.click(Locator.inside(sheet, HtmlLocator.role("button", { name: "V5" })))
+    yield* play.click(Locator.inside(sheet, HtmlLocator.role("button", { name: "More attempts" })))
+    yield* play.click(Locator.inside(sheet, HtmlLocator.role("button", { name: "Log V5 sent" })))
+    yield* play.expect(sheet).toHaveCount(0)
+    yield* play.expect(loggedStatus).toHaveText("Logged V5 · sent")
+    // Cancel closes the sheet without logging.
+    yield* menu("Log a different problem")
+    yield* play.click(Locator.inside(sheet, HtmlLocator.role("button", { name: "Cancel" })))
+    yield* play.expect(sheet).toHaveCount(0)
+    yield* play.expect(HtmlLocator.role("main")).toHaveText(/1 problem · 1 sent/)
+    // The next action clears it.
+    yield* click("Sent")
+    yield* play.expect(loggedStatus).toHaveCount(0)
+  }).pipe(Effect.scoped, Effect.provide(appLayers())),
+)
+
+it.live("adds circuits after the planned 4x4: another 4x4, then a volume circuit, and resumes on the last", () =>
+  Effect.gen(function* () {
+    const client = yield* ClimberApi.Client
+    const now = new Date()
+    yield* client.StartTrainingPlan({ climberId, startsOn: dayAt(now.getTime()), baselineGrade: "V6", sessionsPerWeek: 4 })
+    const today = now.toISOString().slice(0, 10)
+    const picker = HtmlLocator.role("dialog", { name: "Add a circuit" })
+    const earlier = HtmlLocator.role("list", { name: "Earlier circuits" })
+    yield* Effect.gen(function* () {
+      const { play, click, menu } = yield* mountApp(today)
+      yield* play.click(Locator.inside(HtmlLocator.role("listitem", { name: "Session 1" }), HtmlLocator.role("button", { name: "Start" })))
+      yield* play.expect(HtmlLocator.role("heading", { name: "Round 1/4" })).toExist()
+      for (let i = 0; i < 16; i++) {
+        yield* click("Sent")
+        if (i % 4 === 3 && i < 15) yield* click("Skip")
+      }
+      yield* play.expect(HtmlLocator.role("status")).toHaveText(/Workout done/)
+      yield* click("Add a circuit")
+      yield* play.expect(picker).toExist()
+      // The workout just done comes first, banded as this phase plans it.
+      yield* play.expect(Locator.inside(picker, HtmlLocator.role("list", { name: "Circuits" }))).toHaveText(/^\s*Another 4x4s\s*V3–V4/)
+      // Cancel adds nothing.
+      yield* play.click(Locator.inside(picker, HtmlLocator.role("button", { name: "Cancel" })))
+      yield* play.expect(picker).toHaveCount(0)
+      yield* play.expect(HtmlLocator.role("status")).toHaveText(/Workout done/)
+
+      yield* click("Add a circuit")
+      yield* play.click(Locator.inside(picker, HtmlLocator.role("button", { name: /^Another 4x4s/ })))
+      yield* play.expect(picker).toHaveCount(0)
+      yield* play.expect(HtmlLocator.role("heading", { name: "Round 1/4" })).toExist()
+      yield* play.expect(earlier).toHaveText(/4x4s ✓/)
+      yield* click("Sent")
+      yield* play.expect(HtmlLocator.role("listitem", { name: "Problem 1" })).toHaveText(/1 lap · sent/)
+
+      // Mid-circuit, the ⋯ menu adds one too.
+      yield* menu("Add a circuit")
+      yield* play.click(Locator.inside(picker, HtmlLocator.role("button", { name: /^Volume circuit/ })))
+      yield* play.expect(HtmlLocator.role("heading", { name: "0/15" })).toExist()
+      yield* play.expect(HtmlLocator.role("region", { name: "Workout" })).toHaveText(/Volume circuit[\s\S]*V2–V4/)
+      yield* play.expect(earlier).toHaveText(/4x4s ✓\s*4x4s · 1 problem/)
+      yield* click("Sent")
+      yield* play.expect(HtmlLocator.role("heading", { name: "1/15" })).toExist()
+    }).pipe(Effect.scoped)
+
+    const sessionId = (yield* client.ClimberDashboard.get(climberId))!.openSessions[0]!.sessionId
+    const detail = yield* client.ClimbSessionDetail.get(sessionId)
+    expect(detail?.circuits.map((c) => [c.type, c.low, c.high])).toEqual([["FourByFours", "V3", "V4"], ["VolumeCircuit", "V2", "V4"]])
+    expect(detail?.problems.map((p) => p.circuit ?? 0)).toEqual([0, 0, 0, 0, 1, 2])
+
+    // A fresh mount picks up on the last circuit.
+    const { play } = yield* mountApp(today)
+    yield* play.click(Locator.inside(HtmlLocator.role("listitem", { name: "Session 1" }), HtmlLocator.role("button", { name: "Resume" })))
+    yield* play.expect(HtmlLocator.role("heading", { name: "1/15" })).toExist()
+  }).pipe(Effect.scoped, Effect.provide(appLayers())),
 )

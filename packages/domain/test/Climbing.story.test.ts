@@ -4,16 +4,19 @@ import { type Actor, agent, climber } from "../src/Actor.ts"
 import { ClimberId } from "../src/Climber/Climber.id.ts"
 import { ClimberDashboard, RECENT_SESSIONS } from "../src/Climber/ClimberDashboard.view.ts"
 import { Climbing, ClimbingHandlers } from "../src/Climbing.model.ts"
+import { AddCircuit, CircuitAdded } from "../src/ClimbSession/AddCircuit.command.ts"
 import { AlreadyFinished } from "../src/ClimbSession/AlreadyFinished.rejection.ts"
 import { ClimbSession } from "../src/ClimbSession/ClimbSession.aggregate.ts"
 import { ClimbSessionDetail } from "../src/ClimbSession/ClimbSessionDetail.view.ts"
 import { ClimbSessionDeleted, DeleteClimbSession } from "../src/ClimbSession/DeleteClimbSession.command.ts"
 import { ClimbSessionFinished, FinishClimbSession } from "../src/ClimbSession/FinishClimbSession.command.ts"
 import { InvalidAttempts, LogProblem, ProblemLogged } from "../src/ClimbSession/LogProblem.command.ts"
+import { NotPlanned } from "../src/ClimbSession/NotPlanned.rejection.ts"
 import { NotStarted } from "../src/ClimbSession/NotStarted.rejection.ts"
 import { type Problem, ProblemId } from "../src/ClimbSession/Problem.ts"
 import { ProblemRemoved, RemoveProblem } from "../src/ClimbSession/RemoveProblem.command.ts"
 import { AlreadyStarted, ClimbSessionStarted, StartClimbSession } from "../src/ClimbSession/StartClimbSession.command.ts"
+import { UnknownCircuit } from "../src/ClimbSession/UnknownCircuit.rejection.ts"
 import { CurrentActor } from "../src/CurrentActor.context.ts"
 import { NotYours } from "../src/NotYours.rejection.ts"
 import { AdjustNextCycle, NextCycleAdjusted } from "../src/Training/AdjustNextCycle.command.ts"
@@ -66,6 +69,53 @@ const project = problem("p-3", { grade: "V6", attempts: 6, outcome: "Project" })
 const started = new ClimbSessionStarted({ climberId: me, plannedWorkout: null })
 
 describe("ClimbSession", () => {
+  const plannedStart = new ClimbSessionStarted({ climberId: me, plannedWorkout: { cycle: 1, week: 1, slot: 0 } })
+  const another4x4 = { type: "FourByFours" as const, low: "V3" as const, high: "V4" as const }
+  const volume = { type: "VolumeCircuit" as const, low: "V2" as const, high: "V4" as const }
+  const lapOn = (id: string, circuit: number): Problem => ({ ...problem(id, { grade: "V3", attempts: 2, outcome: "Send" }), circuit })
+
+  it.effect("a planned session adds circuits and logs problems on them", () =>
+    story(
+      as(climber("me")),
+      given(s1, plannedStart, new ProblemLogged({ problem: flash })),
+      when(new AddCircuit({ sessionId: s1.id, circuit: another4x4 })),
+      then(s1, new CircuitAdded({ circuit: another4x4 })),
+      when(new AddCircuit({ sessionId: s1.id, circuit: volume })),
+      then(s1, new CircuitAdded({ circuit: volume })),
+      when(new LogProblem({ sessionId: s1.id, problem: lapOn("c2-0", 2) })),
+      then(s1, new ProblemLogged({ problem: lapOn("c2-0", 2) })),
+      view(ClimbSessionDetail, s1, (d) => d.circuits.length === 2 && d.circuits[1]?.type === "VolumeCircuit" &&
+        d.problems.length === 2 && d.problems[1]?.circuit === 2),
+      when(new LogProblem({ sessionId: s1.id, problem: lapOn("c3-0", 3) })),
+      rejected(new UnknownCircuit({ circuit: 3 })),
+    ),
+  )
+
+  it.effect("only the owner's active, planned session takes circuits", () => {
+    const s2 = ClimbSession.ref("s-2")
+    return story(
+      as(climber("me")),
+      when(new AddCircuit({ sessionId: s1.id, circuit: volume })),
+      rejected(new NotStarted()),
+      given(s1, started),
+      when(new AddCircuit({ sessionId: s1.id, circuit: volume })),
+      rejected(new NotPlanned()),
+      when(new LogProblem({ sessionId: s1.id, problem: lapOn("c1-0", 1) })),
+      rejected(new UnknownCircuit({ circuit: 1 })),
+      given(s2, plannedStart),
+      as(climber("other")),
+      when(new AddCircuit({ sessionId: s2.id, circuit: volume })),
+      rejected(new NotYours()),
+      as(climber("me")),
+      given(s2, new ClimbSessionFinished({
+        climberId: me, plannedWorkout: { cycle: 1, week: 1, slot: 0 }, rpe: 5, notes: null,
+        summary: { problems: 0, attempts: 0, sends: 0, flashes: 0, hardestSend: null },
+      })),
+      when(new AddCircuit({ sessionId: s2.id, circuit: volume })),
+      rejected(new AlreadyFinished()),
+    )
+  })
+
   it.effect("only the owner or an agent can delete an existing session, and it cannot reopen", () =>
     story(
       as(climber("me")),

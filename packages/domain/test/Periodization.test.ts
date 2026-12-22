@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import * as Schema from "effect/Schema"
 import {
+  circuitBand,
   Cycle,
   CycleSettings,
   cycleLength,
@@ -24,6 +25,15 @@ import {
 const settings = { _tag: "Linear", baselineGrade: "V5", sessionsPerWeek: 3, weeks: DEFAULT_WEEKS } as const
 
 describe("Periodization", () => {
+  it("bands an added circuit as its phase would plan it, or by the workout's usual band", () => {
+    // Strength plans volume circuits a step harder than capacity does.
+    expect(circuitBand("VolumeCircuit", "Strength", "V6")).toEqual({ low: "V3", high: "V4" })
+    expect(circuitBand("VolumeCircuit", "Capacity", "V6")).toEqual({ low: "V2", high: "V4" })
+    // Deload doesn't plan 4x4s: they take their usual band.
+    expect(circuitBand("FourByFours", "Deload", "V6")).toEqual({ low: "V3", high: "V4" })
+    expect(circuitBand("Projecting", "Power", "V6")).toEqual({ low: "V6", high: "V7" })
+  })
+
   it("defaults to a 14-week cycle: capacity, strength, power, then deload", () => {
     expect(totalWeeks(DEFAULT_WEEKS)).toBe(14)
     const phases = phasesOf(DEFAULT_WEEKS)

@@ -17,6 +17,14 @@
       "ADeletedSessionStaysDeleted": {
         "kind": "transition",
         "source": "({ before, after }) => before._tag !== \"Deleted\" || after._tag === \"Deleted\""
+      },
+      "ProblemsBelongToACircuit": {
+        "kind": "invariant",
+        "source": "(s) => s._tag !== \"Active\" || s.problems.every((p) => inCircuit(p, s.circuits))"
+      },
+      "CircuitsAreOnlyAdded": {
+        "kind": "transition",
+        "source": "({ before, after }) =>\n      before._tag !== \"Active\" || after._tag !== \"Active\" || after.circuits.length >= before.circuits.length"
       }
     },
     "TrainingPlan": {
@@ -65,6 +73,14 @@
       "TrainingPlan.CycleEndsWhenItsWeeksDo": {
         "kind": "invariant",
         "source": "(s) =>\n      s._tag !== \"Active\" || s.current.endsOn === cycleEnd(s.current.startsOn, s.current.settings)"
+      },
+      "ClimbSession.ProblemsBelongToACircuit": {
+        "kind": "invariant",
+        "source": "(s) => s._tag !== \"Active\" || s.problems.every((p) => inCircuit(p, s.circuits))"
+      },
+      "ClimbSession.CircuitsAreOnlyAdded": {
+        "kind": "transition",
+        "source": "({ before, after }) =>\n      before._tag !== \"Active\" || after._tag !== \"Active\" || after.circuits.length >= before.circuits.length"
       }
     }
   }
