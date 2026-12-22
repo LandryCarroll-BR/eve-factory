@@ -38,7 +38,7 @@ const openApp = Effect.gen(function* () {
   const today = dayAt(Date.now())
   const play = yield* HtmlPlay.make(
     App.pipe(Component.provide(ClimbingUI.layer.pipe(Layer.provide(Layer.succeed(ClimberApi.Client, client))))),
-    Router.props(AppRoute).pipe(Effect.map(({ route }) => ({ route, climberId, seed: "test", today: isoOf(today) }))),
+    Router.props(AppRoute).pipe(Effect.map(({ route }) => ({ route, climberId, name: "Sam Climber", seed: "test", today: isoOf(today) }))),
   )
   const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
   return { client, play, button, today, click: (name: string | RegExp) => play.click(button(name)) }
@@ -55,7 +55,7 @@ const inUndulatingWeekThree = Effect.gen(function* () {
     settings: { _tag: "Undulating", baselineGrade: "V5", sessionsPerWeek: 3, focus: "Strength", blockWeeks: 8, deloadWeeks: 1 },
   })
   const app = yield* openApp
-  yield* app.play.expect(HtmlLocator.role("heading", { name: "Cycle 1" })).toExist()
+  yield* app.play.expect(HtmlLocator.role("heading", { name: "Undulating" })).toExist()
   return app
 })
 
@@ -67,10 +67,10 @@ const inWeekSeven = Effect.gen(function* () {
   yield* client.ReviseCurrentCycle({ climberId, startsOn: today - 42, settings: { _tag: "Linear", ...settings } })
   const play = yield* HtmlPlay.make(
     App.pipe(Component.provide(ClimbingUI.layer.pipe(Layer.provide(Layer.succeed(ClimberApi.Client, client))))),
-    Router.props(AppRoute).pipe(Effect.map(({ route }) => ({ route, climberId, seed: "test", today: isoOf(today) }))),
+    Router.props(AppRoute).pipe(Effect.map(({ route }) => ({ route, climberId, name: "Sam Climber", seed: "test", today: isoOf(today) }))),
   )
   const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
-  yield* play.expect(HtmlLocator.role("heading", { name: "Cycle 1" })).toExist()
+  yield* play.expect(HtmlLocator.role("heading", { name: "Linear" })).toExist()
   return { client, play, button, click: (name: string | RegExp) => play.click(button(name)) }
 })
 
@@ -159,7 +159,7 @@ it.live("sets up an undulating plan from the type picker", () =>
     yield* play.expect(undulating).toBeChecked()
     yield* play.expect(HtmlLocator.role("form")).toHaveText(/9-week block/)
     yield* click("Start plan")
-    yield* play.expect(HtmlLocator.role("heading", { name: "Cycle 1" })).toExist()
+    yield* play.expect(HtmlLocator.role("heading", { name: "Undulating" })).toExist()
     yield* play.expect(HtmlLocator.label("Type")).toHaveValue("Undulating")
     const plan = (yield* client.ClimberDashboard.get(climberId))?.plan
     expect(plan?.current.settings).toMatchObject({ _tag: "Undulating", focus: "Strength", blockWeeks: 8 })
@@ -172,15 +172,15 @@ it.live("switches type only after a warning that it ends the cycle today", () =>
     const { client, play, click } = yield* inWeekSeven
     yield* play.change(HtmlLocator.label("Type"), "Undulating")
     const dialog = HtmlLocator.role("alertdialog", { name: "Switch to Undulating?" })
-    yield* play.expect(dialog).toHaveText(/ends Cycle 1 today \(week 7 of 14\)/)
+    yield* play.expect(dialog).toHaveText(/ends the current cycle today \(week 7 of 14\)/)
     yield* click("Cancel")
     yield* play.expect(dialog).toHaveCount(0)
     expect((yield* client.ClimberDashboard.get(climberId))?.plan?.current.number).toBe(1)
 
     yield* play.change(HtmlLocator.label("Type"), "Undulating")
     yield* click("End cycle and switch")
-    yield* play.expect(HtmlLocator.role("status")).toHaveText("Switched to Undulating: cycle 2 starts today.")
-    yield* play.expect(HtmlLocator.role("heading", { name: "Cycle 2" })).toExist()
+    yield* play.expect(HtmlLocator.role("status")).toHaveText("Switched to Undulating: the new plan starts today.")
+    yield* play.expect(HtmlLocator.role("heading", { name: "Undulating" })).toExist()
     yield* play.expect(HtmlLocator.role("main")).toHaveText(/Week 1 of 9/)
     const plan = (yield* client.ClimberDashboard.get(climberId))?.plan
     expect(plan?.current.settings).toMatchObject({ _tag: "Undulating", baselineGrade: "V5", sessionsPerWeek: 3 })

@@ -1,6 +1,15 @@
 import { ClimberId } from "@climb/domain/Climber/Climber.id"
 import { GRADES, Grade } from "@climb/domain/Grade"
-import { cycleLength, dayOf, defaultsFor, PHASES, type PlanType, PLAN_TYPES, phasesFor } from "@climb/domain/Training/Periodization"
+import {
+  CycleSettings,
+  cycleLength,
+  dayOf,
+  defaultsFor,
+  PHASES,
+  type PlanType,
+  PLAN_TYPES,
+  phasesFor,
+} from "@climb/domain/Training/Periodization"
 import * as Schema from "effect/Schema"
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -25,12 +34,23 @@ export const SetupMessage = UiSchema.TaggedEnum({
 })
 
 /**
+ * The settings the form starts from: `last`, the stopped plan's, with a Linear
+ * plan's phase lengths kept while Linear stays picked. An Undulating plan
+ * starts on its defaults, since starting a plan takes no focus or block.
+ */
+const settingsFor = (type: PlanType, baselineGrade: Grade, sessionsPerWeek: number, last: CycleSettings | null): CycleSettings => {
+  const defaults = defaultsFor(type, baselineGrade, sessionsPerWeek)
+  return defaults._tag === "Linear" && last?._tag === "Linear" ? { ...defaults, weeks: last.weeks } : defaults
+}
+
+/**
  * Start a training plan: the grade the climber sends reliably now, how often
  * they climb, and when to start. The dashboard shows the plan once it exists.
+ * After a plan is stopped, the form starts from its settings (`last`).
  */
 export const Setup = Html.component({
   name: "Setup",
-  props: Schema.Struct({ climberId: ClimberId, today: Schema.String }),
+  props: Schema.Struct({ climberId: ClimberId, today: Schema.String, last: Schema.optionalKey(Schema.NullOr(CycleSettings)) }),
   model: Schema.Struct({
     type: Schema.Literals(PLAN_TYPES),
     baselineGrade: Grade,
@@ -41,14 +61,25 @@ export const Setup = Html.component({
   }),
   message: SetupMessage,
 }).make({
-  init: ($) => ({ type: "Linear", baselineGrade: "V4", sessionsPerWeek: 3, startsOn: $.props.today, busy: false, error: null }),
+  init: ($) => {
+    const last = $.props.last ?? null
+    return {
+      type: last?._tag ?? "Linear",
+      baselineGrade: last?.baselineGrade ?? "V4",
+      sessionsPerWeek: last?.sessionsPerWeek ?? 3,
+      startsOn: $.props.today,
+      busy: false,
+      error: null,
+    }
+  },
   update: {
     SelectedType: ($, { type }) => $.evolve({ type }),
     SelectedBaseline: ($, { grade }) => $.evolve({ baselineGrade: grade }),
     SelectedSessionsPerWeek: ($, { sessionsPerWeek }) => $.evolve({ sessionsPerWeek }),
     UpdatedStartsOn: ($, { startsOn }) => $.evolve({ startsOn }),
-    SubmittedSetup: ($) =>
-      $.evolve({ busy: true, error: null }).run(
+    SubmittedSetup: ($) => {
+      const settings = settingsFor($.model.type, $.model.baselineGrade, $.model.sessionsPerWeek, $.props.last ?? null)
+      return $.evolve({ busy: true, error: null }).run(
         ClimbingUI.StartTrainingPlan.make({
           input: {
             climberId: $.props.climberId,
@@ -56,6 +87,7 @@ export const Setup = Html.component({
             baselineGrade: $.model.baselineGrade,
             sessionsPerWeek: $.model.sessionsPerWeek,
             type: $.model.type,
+            ...(settings._tag === "Linear" ? { weeks: settings.weeks } : {}),
           },
         }).pipe(
           Command.match({
@@ -63,12 +95,13 @@ export const Setup = Html.component({
             onFailure: (failure) => SetupMessage.FailedStartPlan({ reason: describeFailure(failure) }),
           }),
         ),
-      ),
+      )
+    },
     SucceededStartPlan: ($) => $.evolve({ busy: false }),
     FailedStartPlan: ($, { reason }) => $.evolve({ busy: false, error: reason }),
   },
   view: (h, model) => {
-    const preview = defaultsFor(model.type, model.baselineGrade, model.sessionsPerWeek)
+    const preview = settingsFor(model.type, model.baselineGrade, model.sessionsPerWeek, h.props.last ?? null)
     const phases = phasesFor(preview)
     return h.form.class("card stack setup").attr("aria-label", "Start a training plan").on("submit", SetupMessage.SubmittedSetup()).children(
       h.div.class("banner stack").children(
