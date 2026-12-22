@@ -6,7 +6,7 @@ import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Button, Input, RadioGroup } from "effect/ui/kit"
 import { ClimbingUI } from "./Climbing.ts"
-import { describeFailure, phaseClass } from "./format.ts"
+import { describeFailure, phaseClass, phaseIcon } from "./format.ts"
 
 /** What each type of plan does, in a line. */
 export const PLAN_TYPE_BLURB: Record<PlanType, string> = {
@@ -97,7 +97,7 @@ export const Setup = Html.component({
         ...PHASES.filter((phase) => phases.includes(phase)).map((phase) => {
           const weeks = phases.filter((entry) => entry === phase).length
           return h.div.key(phase).class(phaseClass(phase)).style({ flexGrow: String(weeks) }).children(
-            h.strong(model.type === "Undulating" && phase !== "Deload" ? `${phase} focus` : phase),
+            h.strong.class("phase-label").children(phaseIcon(h, phase), model.type === "Undulating" && phase !== "Deload" ? `${phase} focus` : phase),
             h.span.class("muted").children(`${weeks} ${weeks === 1 ? "week" : "weeks"}`),
           )
         }),

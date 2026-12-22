@@ -12,6 +12,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as Layer from "effect/Layer"
 import { Component, Router } from "effect/ui"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
+import { Locator } from "effect/ui/testing"
 import { TestHost } from "effect/ui/testing"
 import { expect } from "vitest"
 import { App, AppRoute, appRouterOptions } from "../src/App.ts"
@@ -72,6 +73,19 @@ const inWeekSeven = Effect.gen(function* () {
   yield* play.expect(HtmlLocator.role("heading", { name: "Cycle 1" })).toExist()
   return { client, play, button, click: (name: string | RegExp) => play.click(button(name)) }
 })
+
+it.live("marks each phase with its icon, and names the phases under the timeline", () =>
+  Effect.gen(function* () {
+    const { play } = yield* inWeekSeven
+    const icon = (phase: string) =>
+      Locator.and(Locator.className("phase-icon"), Locator.className(`phase-${phase}`), Locator.attr("aria-hidden", "true"))
+    // The phase counts: an icon beside each number, not color alone.
+    const counts = Locator.className("counts")
+    for (const phase of ["capacity", "strength", "power", "deload"]) {
+      yield* play.expect(Locator.inside(counts, icon(phase))).toHaveCount(1)
+    }
+    yield* play.expect(Locator.className("phase-legend")).toHaveText(/Capacity.*Strength.*Power.*Deload/)
+  }).pipe(Effect.provide(layers)))
 
 it.live("edits phase lengths in a sheet, within 12-17 weeks, keeping finished phases", () =>
   Effect.gen(function* () {
