@@ -17,6 +17,7 @@ import { Feedback } from "./Feedback.ts"
 import { describeFailure, phaseClass, shortDate, shortDay, workoutTitle } from "./format.ts"
 import { LogSession, type PlannedSession } from "./LogSession.ts"
 import { Plan } from "./Plan.ts"
+import { Recap, slotsOf } from "./Recap.ts"
 import { Setup } from "./Setup.ts"
 
 type Dashboard = DashboardState
@@ -25,14 +26,20 @@ export const AppRoute = Route.union({
   Today: Route.make("/"),
   Plan: Route.make("/plan"),
   Progress: Route.make("/progress"),
+  Session: Route.make("/sessions/:id", { params: { id: ClimbSessionId } }),
   NotFound: Route.make("/*"),
 })
 
 // History owns the section URL, never a snapshot of Log or its session ID.
 export const appRouterOptions = { routes: AppRoute, restore: false } as const
 
-const section = (route: typeof AppRoute.Type) => route._tag === "NotFound" ? "Today" : route._tag
+// A session's recap belongs with Progress, where past sessions are listed.
+const section = (route: typeof AppRoute.Type) =>
+  route._tag === "NotFound" ? "Today" : route._tag === "Session" ? "Progress" : route._tag
 const navigate = (tab: Exclude<Tab, "Log">) => Router.push(AppRoute, AppRoute[tab]()).pipe(Command.asNoop)
+const openRecap = (id: ClimbSessionId) => Router.push(AppRoute, AppRoute.Session({ params: { id } })).pipe(Command.asNoop)
+/** The session whose recap the route shows. */
+const recapOf = (route: typeof AppRoute.Type) => (route._tag === "Session" ? route.params.id : null)
 
 export const Tab = Schema.Literals(["Today", "Log", "Plan", "Progress"])
 export type Tab = typeof Tab.Type
@@ -43,7 +50,9 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClickedStartSession: { plannedWorkout: Schema.NullOr(PlannedWorkout) },
   SucceededStartSession: { sessionId: ClimbSessionId },
   ClickedResume: { sessionId: ClimbSessionId },
-  FinishedSession: {},
+  FinishedSession: { sessionId: ClimbSessionId },
+  ClickedSession: { sessionId: ClimbSessionId },
+  ClickedDone: {},
   SelectedDelete: { sessionId: Schema.NullOr(ClimbSessionId) },
   ConfirmedDelete: { sessionId: ClimbSessionId },
   SucceededDelete: { sessionId: ClimbSessionId },
@@ -53,6 +62,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedMenu: {},
   PickedMenuItem: { value: Schema.String },
   ClosedLogSheet: {},
+  RequestedCircuit: {},
+  ClosedCircuitSheet: {},
   RequestedFinish: {},
   ClosedFinish: {},
   ClosedFeedback: {},
@@ -107,6 +118,8 @@ export const AppModel = Schema.Struct({
   logSheet: Schema.Boolean,
   /** On Log, the sheet that finishes the session. */
   finishing: Schema.Boolean,
+  /** On Log, the sheet that adds a circuit to a guided session. */
+  circuitSheet: Schema.Boolean,
   feedbackOpen: Schema.Boolean,
 })
 export type AppModel = typeof AppModel.Type
@@ -121,7 +134,7 @@ const PHASE_BLURB = {
 } as const
 
 /** Every menu, sheet and dialog shut. */
-const closed = { menuOpen: false, logSheet: false, finishing: false, feedbackOpen: false } as const
+const closed = { menuOpen: false, logSheet: false, finishing: false, circuitSheet: false, feedbackOpen: false } as const
 
 const failed = (failure: Parameters<typeof describeFailure>[0]) => AppMessage.FailedCommand({ reason: describeFailure(failure) })
 
@@ -160,6 +173,7 @@ const deleteDialog = (h: H, model: AppModel) =>
   })
 
 const MENU_LABELS = {
+  circuit: "Add a circuit",
   other: "Log a different problem",
   finish: "Finish session",
   delete: "Delete session",
@@ -171,7 +185,10 @@ type MenuValue = keyof typeof MENU_LABELS
 /** The page's actions: the open session's on Log, then feedback and sign out on every tab. */
 const actionsMenu = (h: H, model: AppModel, guided: boolean) => {
   const onLog = model.tab === "Log" && model.session !== null
-  const session: ReadonlyArray<MenuValue> = onLog ? [...(guided ? ["other" as const] : []), "finish", "delete"] : []
+  const onRecap = model.tab !== "Log" && recapOf(model.route) !== null
+  const session: ReadonlyArray<MenuValue> = onLog
+    ? [...(guided ? ["circuit" as const, "other" as const] : []), "finish", "delete"]
+    : onRecap ? ["delete"] : []
   const always: ReadonlyArray<MenuValue> = ["feedback", "signout"]
   return Menu(h, {
     key: "actions",
@@ -236,20 +253,6 @@ const todayView = (h: H, dashboard: Dashboard, today: string, model: AppModel) =
   )
 }
 
-/** This week's planned slots: which are done, and which have a session open. */
-const slotsOf = (dashboard: Dashboard, cycle: Cycle, week: Week) => {
-  const inWeek = (p: PlannedWorkout | null): p is PlannedWorkout =>
-    p !== null && p.cycle === cycle.number && p.week === week.week
-  const done = new Set(
-    [...dashboard.recent, ...dashboard.older].map((s) => s.plannedWorkout).filter(inWeek).map((p) => p.slot),
-  )
-  const open = new Map<number, ClimbSessionId>()
-  for (const s of dashboard.openSessions) {
-    if (inWeek(s.plannedWorkout)) open.set(s.plannedWorkout.slot, s.sessionId)
-  }
-  return { done, open }
-}
-
 const weekCard = (h: H, dashboard: Dashboard, cycle: Cycle, week: Week) => {
   const { done, open } = slotsOf(dashboard, cycle, week)
   const total = week.workouts.length
@@ -299,7 +302,10 @@ const lastSession = (h: H, dashboard: Dashboard) => {
   const last = dashboard.recent[0]
   if (last === undefined) return null
   return h.div.class("card stack").children(
-    h.h3("Last session"),
+    h.div.class("row spread").children(
+      h.h3("Last session"),
+      Button(h, { onPress: AppMessage.ClickedSession({ sessionId: last.sessionId }) }).class("link").children("See recap"),
+    ),
     h.div.class("stats").children(
       h.div(h.strong(String(last.summary.sends)), h.span.class("muted").children("sends")),
       h.div(h.strong(String(last.summary.flashes)), h.span.class("muted").children("flashes")),
@@ -361,9 +367,11 @@ const progressView = (h: H, dashboard: Dashboard, model: AppModel) => {
       h.ul.class("list").children(
         ...dashboard.recent.map((s) =>
           h.li.key(s.sessionId).class("row").children(
-            h.span(new Date(s.finishedAt).toLocaleString()),
-            h.span.class("muted").children(
-              `${s.summary.sends}/${s.summary.problems} sent · ${s.summary.hardestSend ?? "—"} · RPE ${s.rpe}`,
+            Button(h, { onPress: AppMessage.ClickedSession({ sessionId: s.sessionId }) }).class("session-link").children(
+              h.span(new Date(s.finishedAt).toLocaleString()),
+              h.span.class("muted").children(
+                `${s.summary.sends}/${s.summary.problems} sent · ${s.summary.hardestSend ?? "—"} · RPE ${s.rpe}`,
+              ),
             ),
             deleteSession(h, s.sessionId),
           ),
@@ -423,13 +431,14 @@ export const App = Html.component({
     SucceededDelete: ($, { sessionId }) => {
       const active = $.model.session === sessionId
       const exitLog = active && $.model.tab === "Log"
+      const exitRecap = !exitLog && recapOf($.model.route) === sessionId
       const next = $.evolve({
         session: active ? null : $.model.session,
         tab: exitLog ? "Today" : $.model.tab,
         notice: "Session deleted.",
         error: null,
       })
-      return exitLog ? next.run(navigate("Today")) : next
+      return exitLog ? next.run(navigate("Today")) : exitRecap ? next.run(navigate("Progress")) : next
     },
     ClickedStartSession: ($, { plannedWorkout }) => {
       const sessionId = ClimbSessionId.make(`${$.props.seed}:${$.model.started}`)
@@ -448,9 +457,12 @@ export const App = Html.component({
       $.evolve({ session: sessionId, tab: "Log", confirming: null, ...closed, notice: null, error: null }),
     ClickedResume: ($, { sessionId }) =>
       $.evolve({ session: sessionId, tab: "Log", confirming: null, ...closed, notice: null, error: null }),
-    FinishedSession: ($) =>
-      $.evolve({ session: null, tab: "Progress", confirming: null, ...closed, notice: "Session saved.", error: null })
-        .run(navigate("Progress")),
+    // The recap is the end of a session, like the end of a run.
+    FinishedSession: ($, { sessionId }) =>
+      $.evolve({ session: null, tab: "Progress", confirming: null, ...closed, notice: null, error: null })
+        .run(openRecap(sessionId)),
+    ClickedSession: ($, { sessionId }) => $.evolve({ notice: null, error: null }).run(openRecap(sessionId)),
+    ClickedDone: ($) => $.evolve({ notice: null, error: null }).run(navigate("Today")),
     SucceededPlanChange: ($, { notice }) => $.evolve({ notice, error: null }),
     ClickedSignOut: ($) => $.run(SendSignOut.make({})),
     OpenedMenu: ($) => $.evolve({ menuOpen: true }),
@@ -458,12 +470,14 @@ export const App = Html.component({
     PickedMenuItem: ($, { value }) => {
       const next = $.evolve({ menuOpen: false, notice: null, error: null })
       switch (value as MenuValue) {
+        case "circuit":
+          return next.evolve({ circuitSheet: true })
         case "other":
           return next.evolve({ logSheet: true })
         case "finish":
           return next.evolve({ finishing: true })
         case "delete":
-          return next.evolve({ confirming: $.model.session })
+          return next.evolve({ confirming: $.model.tab === "Log" ? $.model.session : recapOf($.model.route) })
         case "feedback":
           return next.evolve({ feedbackOpen: true })
         case "signout":
@@ -473,6 +487,8 @@ export const App = Html.component({
       }
     },
     ClosedLogSheet: ($) => $.evolve({ logSheet: false }),
+    RequestedCircuit: ($) => $.evolve({ circuitSheet: true, notice: null, error: null }),
+    ClosedCircuitSheet: ($) => $.evolve({ circuitSheet: false }),
     RequestedFinish: ($) => $.evolve({ finishing: true, notice: null, error: null }),
     ClosedFinish: ($) => $.evolve({ finishing: false }),
     ClosedFeedback: ($) => $.evolve({ feedbackOpen: false }),
@@ -489,6 +505,7 @@ export const App = Html.component({
         const dashboard = Option.getOrNull(value.state)
         if (dashboard === null || dashboard.plan === null) {
           if (model.tab === "Log" && model.session !== null) return logView(h, model, h.props.seed, null)
+          if (model.tab === "Progress" && recapOf(model.route) !== null) return recapView(h, model, dashboard)
           if (dashboard && model.tab === "Progress") return progressView(h, dashboard, model)
           if (dashboard && model.tab === "Today" && dashboard.openSessions.length > 0) {
             return todayView(h, dashboard, h.props.today, model)
@@ -511,7 +528,7 @@ export const App = Html.component({
               onEmit: { Changed: ({ notice }) => AppMessage.SucceededPlanChange({ notice }) },
             })
           case "Progress":
-            return progressView(h, dashboard, model)
+            return recapView(h, model, dashboard) ?? progressView(h, dashboard, model)
         }
       },
     })
@@ -528,7 +545,7 @@ export const App = Html.component({
         ),
       ),
       h.header.class("header").children(
-        h.h1(model.tab === "Log" ? "Session" : model.tab),
+        h.h1(model.tab === "Log" ? "Session" : recapOf(model.route) !== null ? "Session recap" : model.tab),
         h.div.class("header-end").children(
           h.span.class("muted").children(shortDate(h.props.today)),
           actionsMenu(h, model, guided),
@@ -556,25 +573,46 @@ const plannedSession = (dashboard: Dashboard, sessionId: ClimbSessionId): Planne
   if (planned == null || cycle === undefined || cycle.number !== planned.cycle) return null
   const week = cycle.weeks.find((w) => w.week === planned.week)
   const workout = week?.workouts.find((w) => w.slot === planned.slot)
-  return week === undefined || workout === undefined ? null : { workout, phase: week.phase }
+  return week === undefined || workout === undefined
+    ? null
+    : { workout, phase: week.phase, baseline: cycle.settings.baselineGrade }
 }
 
 const logView = (h: H, model: AppModel, seed: string, planned: PlannedSession | null) =>
-  model.session === null
-    ? h.p.class("muted").children("No session open.")
-    : LogSession(h, {
-        key: model.session,
-        props: {
-          sessionId: model.session,
-          seed: `${seed}:${model.session}`,
-          planned,
-          sheet: model.logSheet,
-          finishing: model.finishing,
-        },
+  model.session === null ? h.p.class("muted").children("No session open.") : logSession(h, model, model.session, seed, planned)
+
+const logSession = (h: H, model: AppModel, sessionId: ClimbSessionId, seed: string, planned: PlannedSession | null) =>
+  LogSession(h, {
+    key: sessionId,
+    props: {
+      sessionId,
+      seed: `${seed}:${sessionId}`,
+      planned,
+      sheet: model.logSheet,
+      finishing: model.finishing,
+      circuitSheet: model.circuitSheet,
+    },
+    onEmit: {
+      Finished: () => AppMessage.FinishedSession({ sessionId }),
+      ClosedSheet: () => AppMessage.ClosedLogSheet(),
+      RequestedFinish: () => AppMessage.RequestedFinish(),
+      ClosedFinish: () => AppMessage.ClosedFinish(),
+      RequestedCircuit: () => AppMessage.RequestedCircuit(),
+      ClosedCircuitSheet: () => AppMessage.ClosedCircuitSheet(),
+    },
+  })
+
+/** The recap of the session the route names, or `null` on any other route. */
+const recapView = (h: H, model: AppModel, dashboard: Dashboard | null) => {
+  const sessionId = recapOf(model.route)
+  return sessionId === null
+    ? null
+    : Recap(h, {
+        key: sessionId,
+        props: { sessionId, dashboard },
         onEmit: {
-          Finished: () => AppMessage.FinishedSession(),
-          ClosedSheet: () => AppMessage.ClosedLogSheet(),
-          RequestedFinish: () => AppMessage.RequestedFinish(),
-          ClosedFinish: () => AppMessage.ClosedFinish(),
+          Done: () => AppMessage.ClickedDone(),
+          Resume: ({ sessionId }) => AppMessage.ClickedResume({ sessionId }),
         },
       })
+}

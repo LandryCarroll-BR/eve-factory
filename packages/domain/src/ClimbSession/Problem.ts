@@ -24,6 +24,8 @@ export const Problem = Schema.Struct({
   attempts: Schema.Int,
   outcome: Outcome,
   styles: Schema.Array(Style),
+  /** The added circuit this problem belongs to (1 and up). Absent for the planned workout, or an unplanned session. */
+  circuit: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
 })
 export type Problem = typeof Problem.Type
 

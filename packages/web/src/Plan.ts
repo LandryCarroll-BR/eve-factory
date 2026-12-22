@@ -25,6 +25,7 @@ import { Html } from "effect/ui/html"
 import { AlertDialog, Button, Dialog } from "effect/ui/kit"
 import { ClimbingUI } from "./Climbing.ts"
 import { describeFailure, phaseClass, shortDay } from "./format.ts"
+import { timeline } from "./Timeline.ts"
 
 type Weeks = PhaseWeeks
 type PhaseKey = keyof Weeks
@@ -182,17 +183,6 @@ export const PlanModel = Schema.Struct({
 export type PlanModel = typeof PlanModel.Type
 
 type H = Html.H<PlanMessage>
-
-const timeline = (h: H, phases: ReadonlyArray<Phase>, done: number, label: string, preview = false) =>
-  h.div.class("timeline", preview && "preview").attr("aria-label", label).children(
-    ...phases.map((phase, i) =>
-      h.div
-        .key(String(i))
-        .class("week", phaseClass(phase), done === i && "now", done > i && "past")
-        .attr("title", `Week ${i + 1}: ${phase}`)
-        .children(String(i + 1)),
-    ),
-  )
 
 /** The phase lengths, each tinted with its phase. */
 const phaseCounts = (h: H, weeks: Weeks) =>

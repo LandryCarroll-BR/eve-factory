@@ -228,6 +228,25 @@ const ROTATION: Record<Phase, ReadonlyArray<{ type: WorkoutType; low: number; hi
   Deload: [{ type: "EasyVolume", low: -6, high: -4 }],
 }
 
+/** Each workout's band relative to the baseline, for a workout its phase doesn't rotate through. */
+const DEFAULT_BANDS: Record<WorkoutType, { readonly low: number; readonly high: number }> = {
+  FourByFours: { low: -3, high: -2 },
+  VolumeCircuit: { low: -4, high: -2 },
+  LimitBouldering: { low: -1, high: 0 },
+  Projecting: { low: 0, high: 1 },
+  PowerBouldering: { low: -1, high: 1 },
+  EasyVolume: { low: -6, high: -4 },
+}
+
+/**
+ * The grades for a workout added to a session in a phase: the band the phase
+ * would plan for it, or the workout's usual band when the phase doesn't plan it.
+ */
+export const circuitBand = (type: WorkoutType, phase: Phase, baseline: Grade): { readonly low: Grade; readonly high: Grade } => {
+  const band = ROTATION[phase].find((t) => t.type === type) ?? DEFAULT_BANDS[type]
+  return { low: offset(baseline, band.low), high: offset(baseline, band.high) }
+}
+
 const workoutsFor = (phase: Phase, baseline: Grade, sessionsPerWeek: number): ReadonlyArray<Workout> => {
   const rotation = ROTATION[phase]
   return Array.from({ length: sessionsPerWeek }, (_, slot) => {

@@ -1,7 +1,8 @@
 import { ClimbSessionId } from "@climb/domain/ClimbSession/ClimbSession.id"
 import { attemptsProblem, Outcome, Problem, ProblemId, Style } from "@climb/domain/ClimbSession/Problem"
 import { GRADES, Grade, gradeIndex, offset } from "@climb/domain/Grade"
-import { Phase, Workout } from "@climb/domain/Training/Periodization"
+import type { Circuit } from "@climb/domain/ClimbSession/Circuit"
+import { circuitBand, Phase, WORKOUTS, Workout, WorkoutType } from "@climb/domain/Training/Periodization"
 import * as Option from "effect/Option"
 import * as AsyncResult from "effect/reactivity/AsyncResult"
 import * as Schema from "effect/Schema"
@@ -53,13 +54,18 @@ export const LogSessionMessage = UiSchema.TaggedEnum({
   // Guided workouts
   ClickedGuided: { problem: Problem, rest: Schema.Int, fresh: Schema.Boolean },
   SucceededGuided: {},
-  ClickedEasierPick: { index: Schema.Int },
-  ClickedHarderPick: { index: Schema.Int },
+  /** A 4x4's grades after a nudge to one of them. */
+  NudgedPick: { picks: Schema.Array(Grade) },
   SelectedGuideGrade: { grade: Grade },
   ClickedNextProblem: {},
   Ticked: {},
   ClickedMoreRest: {},
   ClickedSkipRest: {},
+  // Circuits
+  ClickedAddCircuit: {},
+  SelectedCircuit: { type: WorkoutType },
+  SucceededAddCircuit: {},
+  RequestedCloseCircuit: {},
 })
 export type LogSessionMessage = typeof LogSessionMessage.Type
 
@@ -69,6 +75,8 @@ export const LogSessionEvents = UiSchema.TaggedEnum({
   ClosedSheet: {},
   RequestedFinish: {},
   ClosedFinish: {},
+  RequestedCircuit: {},
+  ClosedCircuitSheet: {},
 })
 
 export const LogSessionModel = Schema.Struct({
@@ -128,13 +136,21 @@ const problemRow = (h: Html.H<LogSessionMessage>, problem: Problem) =>
 type H = Html.H<LogSessionMessage>
 
 /** The planned workout a session carries out, with the phase of its week. */
-export const PlannedSession = Schema.Struct({ workout: Workout, phase: Phase })
+export const PlannedSession = Schema.Struct({
+  workout: Workout,
+  phase: Phase,
+  /** The cycle's baseline grade, to band a circuit added to the session. */
+  baseline: Grade,
+})
 export type PlannedSession = typeof PlannedSession.Type
 
-const band = (workout: Workout) => (workout.low === workout.high ? workout.low : `${workout.low}–${workout.high}`)
+/** What a circuit guides: a workout type on a grade band. The planned workout is one, and so is each added circuit. */
+type Target = Pick<Workout, "type" | "low" | "high">
+
+const band = (workout: Target) => (workout.low === workout.high ? workout.low : `${workout.low}–${workout.high}`)
 
 /** The grade one step easier or harder, kept within a step of the planned band. */
-const step = (workout: Workout, grade: Grade, by: number): Grade => {
+const step = (workout: Target, grade: Grade, by: number): Grade => {
   const next = offset(grade, by)
   const lowest = offset(workout.low, -1)
   const highest = offset(workout.high, 1)
@@ -146,13 +162,13 @@ const step = (workout: Workout, grade: Grade, by: number): Grade => {
  * Read from the props, not set at init: a session started from Today mounts
  * before the dashboard knows which workout it carries out.
  */
-const picksOf = (model: LogSessionModel, workout: Workout): ReadonlyArray<Grade> => {
+const picksOf = (model: LogSessionModel, workout: Target): ReadonlyArray<Grade> => {
   const guide = GUIDES[workout.type]
   return model.picks.length > 0 || guide.shape !== "Rounds" ? model.picks : spread(workout.low, workout.high, guide.problems)
 }
 
 /** The next new problem's grade: the one picked, or the top of the band for attempts and the bottom for a count. */
-const guideGradeOf = (model: LogSessionModel, workout: Workout): Grade =>
+const guideGradeOf = (model: LogSessionModel, workout: Target): Grade =>
   model.guideGrade ?? (GUIDES[workout.type].shape === "Attempts" ? workout.high : workout.low)
 
 type Content = View.Content<LogSessionMessage>
@@ -192,14 +208,18 @@ const roundsStep = (
   h: H,
   model: LogSessionModel,
   sessionId: ClimbSessionId,
-  workout: Workout,
+  circuit: number,
+  workout: Target,
   guide: Extract<Guide, { shape: "Rounds" }>,
   problems: ReadonlyArray<Problem>,
 ): Step => {
-  const { done, next, laps } = roundsProgress(guide, sessionId, problems)
-  const byId = new Map(problems.map((p) => [p.problemId, p]))
-  const gradeOf = (i: number) => byId.get(guidedId(sessionId, i))?.grade ?? picksOf(model, workout)[i] ?? workout.low
-  const guided = guidedProblems(sessionId, problems)
+  const { done, next, laps } = roundsProgress(guide, sessionId, circuit, problems)
+  const guided = guidedProblems(sessionId, circuit, problems)
+  const byId = new Map(guided.map((p) => [p.problemId, p]))
+  const picks = picksOf(model, workout)
+  const gradeOf = (i: number) => byId.get(guidedId(sessionId, circuit, i))?.grade ?? picks[i] ?? workout.low
+  const nudge = (index: number, by: number) =>
+    LogSessionMessage.NudgedPick({ picks: picks.map((grade, i) => (i === index ? step(workout, grade, by) : grade)) })
   // The round under way fills as its problems are climbed.
   const segments = Array.from({ length: guide.rounds }, (_, r) =>
     r < done ? 1 : r > done ? 0 : laps.filter((n) => n > done).length / guide.problems)
@@ -213,7 +233,7 @@ const roundsStep = (
       summary: `${plural(guided.reduce((n, p) => n + p.attempts, 0), "lap")} · ${sentCount(guided)} sent`,
     }
   }
-  const id = guidedId(sessionId, next)
+  const id = guidedId(sessionId, circuit, next)
   const unlogged = byId.get(id) === undefined
   const after = laps.flatMap((n, i) => (i !== next && n === done ? [i] : []))
   const roundEnds = after.length === 0 && done < guide.rounds - 1
@@ -222,15 +242,15 @@ const roundsStep = (
     segments,
     focus: [
       h.div.class("focus-grade").children(
-        unlogged && Button(h, { onPress: LogSessionMessage.ClickedEasierPick({ index: next }) })
+        unlogged && Button(h, { onPress: nudge(next, -1) })
           .class("nudge").attr("aria-label", `Easier problem ${next + 1}`).children("−"),
         h.strong.class("stage-grade").children(gradeOf(next)),
-        unlogged && Button(h, { onPress: LogSessionMessage.ClickedHarderPick({ index: next }) })
+        unlogged && Button(h, { onPress: nudge(next, 1) })
           .class("nudge").attr("aria-label", `Harder problem ${next + 1}`).children("+"),
       ),
       h.ol.class("lap-strip").attr("aria-label", "Problems").children(
         ...Array.from({ length: guide.problems }, (_, i) => {
-          const logged = byId.get(guidedId(sessionId, i))
+          const logged = byId.get(guidedId(sessionId, circuit, i))
           return h.li.key(String(i)).class("lap", next === i && "current").attr("aria-label", `Problem ${i + 1}`).children(
             h.span.class("lap-grade").children(gradeOf(i)),
             // One pip per round: filled once sent, ringed for a lap without the send.
@@ -249,7 +269,7 @@ const roundsStep = (
     ],
     upNext: `#${next + 1} ${gradeOf(next)}`,
     go: {
-      problem: (sent) => lap(byId.get(id), id, gradeOf(next), sent),
+      problem: (sent) => lap(byId.get(id), id, gradeOf(next), sent, circuit),
       rest: roundEnds ? guide.rest : 0,
       freshAfterSend: false,
     },
@@ -257,7 +277,7 @@ const roundsStep = (
   }
 }
 
-const bandChips = (h: H, model: LogSessionModel, workout: Workout) => {
+const bandChips = (h: H, model: LogSessionModel, workout: Target) => {
   const grades = bandGrades(offset(workout.low, -1), offset(workout.high, 1))
   return GradeGroup(h, {
     key: "guide-grade",
@@ -274,15 +294,16 @@ const attemptsStep = (
   h: H,
   model: LogSessionModel,
   sessionId: ClimbSessionId,
-  workout: Workout,
+  circuit: number,
+  workout: Target,
   guide: Extract<Guide, { shape: "Attempts" }>,
   problems: ReadonlyArray<Problem>,
 ): Step => {
-  const guided = guidedProblems(sessionId, problems)
+  const guided = guidedProblems(sessionId, circuit, problems)
   const last = guided.at(-1)
   const working = last !== undefined && last.outcome === "Project" && !model.fresh ? last : undefined
   const total = guided.reduce((n, p) => n + p.attempts, 0)
-  const id = working?.problemId ?? guidedId(sessionId, nextIndex(sessionId, problems))
+  const id = working?.problemId ?? guidedId(sessionId, circuit, nextIndex(sessionId, circuit, problems))
   const late = guide.late !== undefined && total >= guide.late.after
   return {
     label: working === undefined ? `Problem ${guided.length + 1}` : `Attempt ${working.attempts + 1}`,
@@ -297,7 +318,7 @@ const attemptsStep = (
         Button(h, { onPress: LogSessionMessage.ClickedNextProblem() }).class("link").children("New problem"),
     ],
     upNext: working === undefined ? "New problem" : `Attempt ${working.attempts + 1} · ${working.grade}`,
-    go: { problem: (sent) => lap(working, id, working?.grade ?? guideGradeOf(model, workout), sent), rest: guide.rest, freshAfterSend: true },
+    go: { problem: (sent) => lap(working, id, working?.grade ?? guideGradeOf(model, workout), sent, circuit), rest: guide.rest, freshAfterSend: true },
     summary: "",
   }
 }
@@ -306,28 +327,40 @@ const countStep = (
   h: H,
   model: LogSessionModel,
   sessionId: ClimbSessionId,
-  workout: Workout,
+  circuit: number,
+  workout: Target,
   guide: Extract<Guide, { shape: "Count" }>,
   problems: ReadonlyArray<Problem>,
 ): Step => {
-  const guided = guidedProblems(sessionId, problems)
-  const id = guidedId(sessionId, nextIndex(sessionId, problems))
+  const guided = guidedProblems(sessionId, circuit, problems)
+  const id = guidedId(sessionId, circuit, nextIndex(sessionId, circuit, problems))
+  // Once the target is reached the circuit is done: its end actions take the place of Fell and Sent.
+  if (guided.length >= guide.target) {
+    return {
+      label: `${guided.length}/${guide.target}`,
+      segments: filled(guide.target, guided.length),
+      focus: [],
+      upNext: "",
+      go: null,
+      summary: `${plural(guided.length, "problem")} · ${sentCount(guided)} sent`,
+    }
+  }
   return {
     label: `${guided.length}/${guide.target}`,
     segments: filled(guide.target, guided.length),
     focus: [bandChips(h, model, workout)],
     upNext: "",
-    go: { problem: (sent) => lap(undefined, id, guideGradeOf(model, workout), sent), rest: 0, freshAfterSend: false },
+    go: { problem: (sent) => lap(undefined, id, guideGradeOf(model, workout), sent, circuit), rest: 0, freshAfterSend: false },
     summary: "",
   }
 }
 
 /** Whether a guided workout has done what it set out to. */
-const complete = (guide: Guide, sessionId: ClimbSessionId, problems: ReadonlyArray<Problem>): boolean =>
+const complete = (guide: Guide, sessionId: ClimbSessionId, circuit: number, problems: ReadonlyArray<Problem>): boolean =>
   guide.shape === "Rounds"
-    ? roundsProgress(guide, sessionId, problems).next === null
+    ? roundsProgress(guide, sessionId, circuit, problems).next === null
     : guide.shape === "Count"
-      ? guidedProblems(sessionId, problems).length >= guide.target
+      ? guidedProblems(sessionId, circuit, problems).length >= guide.target
       : false
 
 const RING = 2 * Math.PI * 54
@@ -361,7 +394,14 @@ const doneStage = (h: H, model: LogSessionModel, s: Step) =>
   h.div.class("stage done-stage").children(
     h.p.attr("role", "status").class("done-title").children("Workout done"),
     s.summary !== "" && h.p.class("muted").children(s.summary),
-    Button(h, { onPress: LogSessionMessage.ClickedFinish() }).class("primary wide").children("Finish session"),
+    endActions(h),
+  )
+
+/** Once a workout is done: keep going with another circuit, or finish. */
+const endActions = (h: H) =>
+  h.div.class("row actions end-actions").children(
+    Button(h, { onPress: LogSessionMessage.ClickedAddCircuit() }).children("Add a circuit"),
+    Button(h, { onPress: LogSessionMessage.ClickedFinish() }).class("primary").children("Finish session"),
   )
 
 /** Fell and Sent for the next go, kept in thumb reach. */
@@ -383,21 +423,39 @@ const progressBar = (h: H, s: Step) =>
       ),
   )
 
+/** The circuits so far, before the one under way, each marked once it is done. */
+const earlierCircuits = (h: H, sessionId: ClimbSessionId, targets: ReadonlyArray<Target>, problems: ReadonlyArray<Problem>) =>
+  h.ol.class("circuits").attr("aria-label", "Earlier circuits").children(
+    ...targets.slice(0, -1).map((target, circuit) => {
+      const done = complete(GUIDES[target.type], sessionId, circuit, problems)
+      const logged = guidedProblems(sessionId, circuit, problems).length
+      return h.li.key(String(circuit)).class("circuit", done && "done").children(
+        workoutTitle(target.type),
+        done ? " ✓" : h.span.class("muted").children(` · ${plural(logged, "problem")}`),
+      )
+    }),
+  )
+
 const guidedCard = (
   h: H,
   model: LogSessionModel,
   sessionId: ClimbSessionId,
   planned: PlannedSession,
+  circuits: ReadonlyArray<Circuit>,
   problems: ReadonlyArray<Problem>,
   sheetOpen: boolean,
 ) => {
-  const { workout, phase } = planned
+  const { phase } = planned
+  // The planned workout is circuit 0; the last circuit added is the one under way.
+  const targets: ReadonlyArray<Target> = [planned.workout, ...circuits]
+  const circuit = targets.length - 1
+  const workout = targets[circuit]!
   const guide = GUIDES[workout.type]
   const s = guide.shape === "Rounds"
-    ? roundsStep(h, model, sessionId, workout, guide, problems)
+    ? roundsStep(h, model, sessionId, circuit, workout, guide, problems)
     : guide.shape === "Attempts"
-      ? attemptsStep(h, model, sessionId, workout, guide, problems)
-      : countStep(h, model, sessionId, workout, guide, problems)
+      ? attemptsStep(h, model, sessionId, circuit, workout, guide, problems)
+      : countStep(h, model, sessionId, circuit, workout, guide, problems)
   const resting = model.restLeft > 0
   return h.section.class("card guided", phaseClass(phase)).attr("aria-label", "Workout").children(
     h.details.class("how").children(
@@ -408,18 +466,30 @@ const guidedCard = (
       ),
       h.p.class("cue").children(guide.cue),
     ),
+    targets.length > 1 && earlierCircuits(h, sessionId, targets, problems),
     progressBar(h, s),
     resting ? restStage(h, model, s.upNext) : s.go === null ? doneStage(h, model, s) : climbStage(h, model, s),
     !resting && s.go !== null && actionBar(h, s.go),
-    // A count can go past its target, so its Finish sits under the action bar once reached.
-    s.go !== null && complete(guide, sessionId, problems) &&
-      Button(h, { onPress: LogSessionMessage.ClickedFinish() }).class("primary wide").children("Finish session"),
     // While a sheet is open, its own form shows the error.
     !sheetOpen && model.error !== null && h.p.attr("role", "alert").children(model.error),
   )
 }
 
-/** The generic form: grade, outcome, attempts and styles, for any problem. */
+/** The workouts a circuit can be, the one under way first ("Another 4x4s"), each with its band. */
+const circuitChoices = (h: H, planned: PlannedSession, current: WorkoutType) =>
+  h.ul.class("list circuit-choices").attr("aria-label", "Circuits").children(
+    ...[current, ...WorkoutType.literals.filter((type) => type !== current)].map((type) => {
+      const { low, high } = circuitBand(type, planned.phase, planned.baseline)
+      return h.li.key(type).children(
+        Button(h, { onPress: LogSessionMessage.SelectedCircuit({ type }) }).class("choice").children(
+          h.span.class("choice-title").children(type === current ? `Another ${workoutTitle(type)}` : workoutTitle(type)),
+          h.span.class("band-label").children(band({ type, low, high })),
+          h.span.class("muted choice-blurb").children(WORKOUTS[type].description),
+        ),
+      )
+    }),
+  )
+
 /** The form's fields and its Log button, with Cancel beside it in a sheet. */
 const logFields = (h: H, model: LogSessionModel, cancel?: Content) => {
   const invalid = attemptsProblem(model.outcome, model.attempts)
@@ -537,6 +607,8 @@ export const LogSession = Html.component({
     sheet: Schema.Boolean,
     /** The sheet that finishes the session is open. */
     finishing: Schema.Boolean,
+    /** The sheet that adds a circuit is open. */
+    circuitSheet: Schema.Boolean,
   }),
   model: LogSessionModel,
   message: LogSessionMessage,
@@ -567,7 +639,8 @@ export const LogSession = Html.component({
   },
   // A menu action opening a sheet is the next action: the last status goes.
   onPropsChange: (props, previous) =>
-    (props.sheet && !previous.sheet) || (props.finishing && !previous.finishing)
+    (props.sheet && !previous.sheet) || (props.finishing && !previous.finishing) ||
+      (props.circuitSheet && !previous.circuitSheet)
       ? LogSessionMessage.OpenedSheet()
       : undefined,
   subscriptions: ({ model }) => [
@@ -648,8 +721,7 @@ export const LogSession = Html.component({
         ),
       ),
     SucceededGuided: ($) => $.model,
-    ClickedEasierPick: ($, { index }) => $.evolve({ picks: pickStep($.model, $.props.planned, index, -1), status: null }),
-    ClickedHarderPick: ($, { index }) => $.evolve({ picks: pickStep($.model, $.props.planned, index, 1), status: null }),
+    NudgedPick: ($, { picks }) => $.evolve({ picks, status: null }),
     SelectedGuideGrade: ($, { grade }) => $.evolve({ guideGrade: grade, status: null }),
     ClickedNextProblem: ($) => $.evolve({ fresh: true, status: null }),
     // A tick that lands after Skip finds no rest left, and changes nothing.
@@ -662,10 +734,27 @@ export const LogSession = Html.component({
     ClickedMoreRest: ($) =>
       $.evolve({ restLeft: $.model.restLeft + 30, restTotal: Math.max($.model.restTotal, $.model.restLeft + 30), status: null }),
     ClickedSkipRest: ($) => $.evolve({ restLeft: 0, rested: false, status: null }),
+    ClickedAddCircuit: ($) => $.evolve({ status: null }).emit(LogSessionEvents.RequestedCircuit()),
+    SelectedCircuit: ($, { type }) => {
+      const planned = $.props.planned
+      if (planned === null) return $.model
+      const circuit = { type, ...circuitBand(type, planned.phase, planned.baseline) }
+      return $.evolve({ error: null, status: null }).run(
+        ClimbingUI.AddCircuit.make({ input: { sessionId: $.props.sessionId, circuit } }).pipe(
+          Command.match({ onSuccess: () => LogSessionMessage.SucceededAddCircuit(), onFailure: failed }),
+        ),
+      )
+    },
+    // A new circuit starts fresh: its own picks and grade, and no rest carried over.
+    SucceededAddCircuit: ($) =>
+      $.evolve({ picks: [], guideGrade: null, fresh: false, restLeft: 0, restTotal: 0, rested: false })
+        .emit(LogSessionEvents.ClosedCircuitSheet()),
+    RequestedCloseCircuit: ($) => $.evolve({ error: null }).emit(LogSessionEvents.ClosedCircuitSheet()),
   },
   view: (h, model) => {
     const detail = Option.flatMap(AsyncResult.value(h.queries.detail), (snapshot) => snapshot.state)
     const problems = Option.match(detail, { onNone: () => [], onSome: (d) => d.problems })
+    const circuits = Option.match(detail, { onNone: () => [], onSome: (d) => d.circuits })
     const sends = problems.filter((p) => p.outcome !== "Project").length
     const planned = h.props.planned
     const list = problems.length === 0
@@ -677,7 +766,7 @@ export const LogSession = Html.component({
       model.status !== null && h.p.class("status").attr("role", "status").children(model.status),
       planned === null
         ? logForm(h, model, "Log a problem")
-        : guidedCard(h, model, h.props.sessionId, planned, problems, h.props.sheet || h.props.finishing),
+        : guidedCard(h, model, h.props.sessionId, planned, circuits, problems, h.props.sheet || h.props.finishing || h.props.circuitSheet),
       planned === null
         ? h.div.class("card stack").children(
             h.div.class("row spread").children(
@@ -695,6 +784,12 @@ export const LogSession = Html.component({
           ),
       planned !== null &&
         sheet(h, "other", h.props.sheet, LogSessionMessage.RequestedCloseSheet(), "Another problem", "Cancel", (cancel) => logFields(h, model, cancel)),
+      planned !== null &&
+        sheet(h, "circuit", h.props.circuitSheet, LogSessionMessage.RequestedCloseCircuit(), "Add a circuit", "Cancel", (cancel) => [
+          circuitChoices(h, planned, (circuits.at(-1) ?? planned.workout).type),
+          h.props.circuitSheet && model.error !== null && h.p.attr("role", "alert").children(model.error),
+          h.div.class("row actions").children(cancel),
+        ]),
       sheet(h, "finish", h.props.finishing, LogSessionMessage.RequestedCloseFinish(), "Finish session", "Keep climbing", (cancel) => [
         h.form.class("stack").on("submit", LogSessionMessage.ClickedSaveFinish()).children(
           h.label.children(
@@ -725,13 +820,3 @@ export const LogSession = Html.component({
     )
   },
 })
-
-const pickStep = (
-  model: LogSessionModel,
-  planned: PlannedSession | null,
-  index: number,
-  by: number,
-): ReadonlyArray<Grade> =>
-  planned === null
-    ? model.picks
-    : picksOf(model, planned.workout).map((grade, i) => (i === index ? step(planned.workout, grade, by) : grade))

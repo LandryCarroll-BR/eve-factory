@@ -12,6 +12,7 @@ export class ClimberApi extends Domain.Api(
     commands: [
       "StartClimbSession",
       "LogProblem",
+      "AddCircuit",
       "RemoveProblem",
       "FinishClimbSession",
       "DeleteClimbSession",

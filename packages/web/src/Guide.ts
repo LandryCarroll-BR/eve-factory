@@ -12,10 +12,11 @@ import type { WorkoutType } from "@climb/domain/Training/Periodization"
  *   attempt, resting after each.
  * - `Count` (volume circuit, easy volume): log problems toward a target.
  *
- * Nothing here is stored beyond ordinary problems: each guided problem has a
- * deterministic id, and logging it again (another lap, another attempt)
- * updates that entry. Progress is read back from the session's problems, so a
- * reload picks up where it left off.
+ * A session guides its planned workout as circuit 0, then each circuit added
+ * to it (stored on the session) in turn. Each guided problem has a
+ * deterministic id within its circuit, and logging it again (another lap,
+ * another attempt) updates that entry. Progress is read back from the
+ * session's problems, so a reload picks up where it left off.
  */
 export type Guide =
   | { readonly shape: "Rounds"; readonly problems: number; readonly rounds: number; readonly rest: number; readonly cue: string }
@@ -77,33 +78,54 @@ export const spread = (low: Grade, high: Grade, count: number): ReadonlyArray<Gr
     band[count === 1 ? 0 : Math.round((i * (band.length - 1)) / (count - 1))]!)
 }
 
-const prefix = (sessionId: ClimbSessionId) => `${sessionId}:g:`
+/**
+ * The id prefix of a circuit's guided problems. Circuit 0, the planned
+ * workout, keeps the prefix it had before circuits existed.
+ */
+const prefix = (sessionId: ClimbSessionId, circuit: number) =>
+  circuit === 0 ? `${sessionId}:g:` : `${sessionId}:c${circuit}:g:`
 
-/** The id of a session's `index`th guided problem (0-based). */
-export const guidedId = (sessionId: ClimbSessionId, index: number): ProblemId =>
-  ProblemId.make(`${prefix(sessionId)}${index}`)
+/** The id of a circuit's `index`th guided problem (0-based). */
+export const guidedId = (sessionId: ClimbSessionId, circuit: number, index: number): ProblemId =>
+  ProblemId.make(`${prefix(sessionId, circuit)}${index}`)
 
-/** A session's guided problems, by index. Problems logged with the generic form are left out. */
-export const guidedProblems = (sessionId: ClimbSessionId, problems: ReadonlyArray<Problem>): ReadonlyArray<Problem> => {
-  const start = prefix(sessionId)
-  const index = (p: Problem) => Number(p.problemId.slice(start.length))
-  return problems
-    .filter((p) => p.problemId.startsWith(start) && Number.isInteger(index(p)))
-    .toSorted((a, b) => index(a) - index(b))
+const indexIn = (sessionId: ClimbSessionId, circuit: number, problem: Problem): number | null => {
+  const start = prefix(sessionId, circuit)
+  if ((problem.circuit ?? 0) !== circuit || !problem.problemId.startsWith(start)) return null
+  const index = Number(problem.problemId.slice(start.length))
+  return Number.isInteger(index) ? index : null
 }
 
-/** The index the next new guided problem takes. */
-export const nextIndex = (sessionId: ClimbSessionId, problems: ReadonlyArray<Problem>): number => {
-  const start = prefix(sessionId)
-  return Math.max(-1, ...guidedProblems(sessionId, problems).map((p) => Number(p.problemId.slice(start.length)))) + 1
-}
+/** A circuit's guided problems, by index. Problems logged with the generic form, or in other circuits, are left out. */
+export const guidedProblems = (
+  sessionId: ClimbSessionId,
+  circuit: number,
+  problems: ReadonlyArray<Problem>,
+): ReadonlyArray<Problem> =>
+  problems
+    .flatMap((p) => {
+      const index = indexIn(sessionId, circuit, p)
+      return index === null ? [] : [{ p, index }]
+    })
+    .toSorted((a, b) => a.index - b.index)
+    .map(({ p }) => p)
+
+/** The index the circuit's next new guided problem takes. */
+export const nextIndex = (sessionId: ClimbSessionId, circuit: number, problems: ReadonlyArray<Problem>): number =>
+  Math.max(-1, ...problems.map((p) => indexIn(sessionId, circuit, p) ?? -1)) + 1
 
 /**
  * One more go on a problem: a lap of a 4x4 or one attempt. Its attempts add
  * up. Once sent it stays sent (a flash only if sent on the very first go), and
- * until then it is a project.
+ * until then it is a project. A problem in an added circuit names it.
  */
-export const lap = (previous: Problem | undefined, problemId: ProblemId, grade: Grade, sent: boolean): Problem => {
+export const lap = (
+  previous: Problem | undefined,
+  problemId: ProblemId,
+  grade: Grade,
+  sent: boolean,
+  circuit = 0,
+): Problem => {
   const attempts = (previous?.attempts ?? 0) + 1
   const sentEver = sent || (previous !== undefined && previous.outcome !== "Project")
   return {
@@ -112,6 +134,7 @@ export const lap = (previous: Problem | undefined, problemId: ProblemId, grade: 
     attempts,
     outcome: sentEver ? (attempts === 1 ? "Flash" : "Send") : "Project",
     styles: previous?.styles ?? [],
+    ...(circuit === 0 ? {} : { circuit }),
   }
 }
 
@@ -119,10 +142,11 @@ export const lap = (previous: Problem | undefined, problemId: ProblemId, grade: 
 export const roundsProgress = (
   guide: { readonly problems: number; readonly rounds: number },
   sessionId: ClimbSessionId,
+  circuit: number,
   problems: ReadonlyArray<Problem>,
 ): { readonly done: number; readonly next: number | null; readonly laps: ReadonlyArray<number> } => {
-  const byId = new Map(problems.map((p) => [p.problemId, p]))
-  const laps = Array.from({ length: guide.problems }, (_, i) => byId.get(guidedId(sessionId, i))?.attempts ?? 0)
+  const byId = new Map(guidedProblems(sessionId, circuit, problems).map((p) => [p.problemId, p]))
+  const laps = Array.from({ length: guide.problems }, (_, i) => byId.get(guidedId(sessionId, circuit, i))?.attempts ?? 0)
   const done = Math.min(guide.rounds, ...laps)
   const next = done >= guide.rounds ? null : laps.findIndex((n) => n === done)
   return { done, next, laps }

@@ -6,6 +6,7 @@ import { ClimberId } from "../Climber/Climber.id.ts"
 import { mayActFor } from "../mayActFor.ts"
 import { NotYours } from "../NotYours.rejection.ts"
 import { SignedIn } from "../SignedIn.middleware.ts"
+import { Circuit } from "./Circuit.ts"
 import { ClimbSession } from "./ClimbSession.aggregate.ts"
 import { PlannedWorkout } from "./PlannedWorkout.ts"
 import { Problem, summarize } from "./Problem.ts"
@@ -14,7 +15,7 @@ import { Problem, summarize } from "./Problem.ts"
 export class ClimbSessionDetail extends Domain.View(
   "ClimbSessionDetail",
   {
-    version: 1,
+    version: 2,
     from: [ClimbSession],
     key: ClimbSession,
     middleware: [SignedIn],
@@ -27,6 +28,8 @@ export class ClimbSessionDetail extends Domain.View(
       startedAt: Schema.NullOr(Schema.Finite),
       finishedAt: Schema.NullOr(Schema.Finite),
       problems: Schema.Array(Problem),
+      /** Circuits added after the planned workout, numbered from 1 in this order. */
+      circuits: Schema.Array(Circuit),
       rpe: Schema.NullOr(Schema.Int),
       notes: Schema.NullOr(Schema.String),
     }),
@@ -37,6 +40,7 @@ export class ClimbSessionDetail extends Domain.View(
       startedAt: null,
       finishedAt: null,
       problems: [],
+      circuits: [],
       rpe: null,
       notes: null,
     },
@@ -55,6 +59,7 @@ export class ClimbSessionDetail extends Domain.View(
         startedAt: null,
         finishedAt: null,
         problems: [],
+        circuits: [],
         rpe: null,
         notes: null,
       }),
@@ -64,6 +69,7 @@ export class ClimbSessionDetail extends Domain.View(
           ? v.problems.map((p) => (p.problemId === e.problem.problemId ? e.problem : p))
           : [...v.problems, e.problem],
       }),
+      CircuitAdded: (v, e) => ({ ...v, circuits: [...v.circuits, e.circuit] }),
       ProblemRemoved: (v, e) => ({
         ...v,
         problems: v.problems.filter((p) => p.problemId !== e.problemId),
