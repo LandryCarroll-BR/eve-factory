@@ -2,8 +2,9 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { Command, Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Button, Input } from "effect/ui/kit"
+import { Button, Form } from "effect/ui/kit"
 import { AuthClient } from "./auth.ts"
+import { TextField } from "./kit.ts"
 
 const Mode = Schema.Literals(["SignIn", "SignUp"])
 type Mode = typeof Mode.Type
@@ -77,39 +78,42 @@ export const SignIn = Html.component({
     const text = copy[model.mode]
     const incomplete = model.email.trim() === "" || model.password === "" || (signingUp && model.name.trim() === "")
     return h.main.class("signin").children(
-      h.form.class("card stack").on("submit", SignInMessage.SubmittedSignIn()).children(
-        h.div.class("landscape").attr("aria-hidden", "true"),
-        h.h1.class("brand").children("Ascent"),
-        h.p.class("muted").children(text.title),
-        signingUp &&
-          h.label.children(
-            "Name",
-            Input(h, {
-              props: { value: model.name },
-              onUpdate: ({ value }) => SignInMessage.UpdatedName({ name: value }),
-            }).attr("autocomplete", "name"),
+      Form(h, {
+        onEmit: { Submitted: () => SignInMessage.SubmittedSignIn() },
+        view: (form) =>
+          form.root(h.form.class("card stack")).children(
+            h.div.class("landscape").attr("aria-hidden", "true"),
+            h.h1.class("brand").children("Ascent"),
+            h.p.class("muted").children(text.title),
+            signingUp &&
+              TextField(h, {
+                key: "name",
+                label: "Name",
+                value: model.name,
+                onUpdate: (name) => SignInMessage.UpdatedName({ name }),
+                input: (input) => input.attr("autocomplete", "name"),
+              }),
+            TextField(h, {
+              key: "email",
+              label: "Email",
+              value: model.email,
+              onUpdate: (email) => SignInMessage.UpdatedEmail({ email }),
+              input: (input) => input.attr("type", "email").attr("autocomplete", "email"),
+            }),
+            // No `name`, so the form's Submitted event never carries the password.
+            TextField(h, {
+              key: "password",
+              label: "Password",
+              value: model.password,
+              onUpdate: (password) => SignInMessage.UpdatedPassword({ password }),
+              input: (input) => input.attr("type", "password").attr("autocomplete", signingUp ? "new-password" : "current-password"),
+            }),
+            Button(h, { props: { type: "submit", disabled: incomplete || pending } })
+              .class("primary").children(pending ? text.pending : text.submit),
+            model.error !== null && h.p.attr("role", "alert").children(model.error),
+            Button(h, { onPress: SignInMessage.ClickedSwitchMode() }).class("link").children(text.switchTo),
           ),
-        h.label.children(
-          "Email",
-          Input(h, {
-            props: { value: model.email },
-            onUpdate: ({ value }) => SignInMessage.UpdatedEmail({ email: value }),
-          }).attr("type", "email").attr("autocomplete", "email"),
-        ),
-        h.label.children(
-          "Password",
-          Input(h, {
-            props: { value: model.password },
-            onUpdate: ({ value }) => SignInMessage.UpdatedPassword({ password: value }),
-          })
-            .attr("type", "password")
-            .attr("autocomplete", signingUp ? "new-password" : "current-password"),
-        ),
-        Button(h, { props: { type: "submit", disabled: incomplete || pending } })
-          .class("primary").children(pending ? text.pending : text.submit),
-        model.error !== null && h.p.attr("role", "alert").children(model.error),
-        Button(h, { onPress: SignInMessage.ClickedSwitchMode() }).class("link").children(text.switchTo),
-      ),
+      }),
     )
   },
 }).pipe(Component.provide(SendSignIn.layer))

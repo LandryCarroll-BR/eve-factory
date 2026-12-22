@@ -30,7 +30,7 @@ const fetchAnswering = (response: () => Response) => {
 
 const FIELD = HtmlLocator.label("What would make Ascent better?")
 
-it.live("sends feedback and shows the filed issue", () => {
+it.live("sends feedback and reports the filed issue", () => {
   const { sent, layer } = fetchAnswering(() =>
     Response.json({ number: 42, url: "https://github.com/x/y/issues/42" }, { status: 201 }),
   )
@@ -42,7 +42,9 @@ it.live("sends feedback and shows the filed issue", () => {
     yield* play.expect(HtmlLocator.role("alert")).toHaveText("Write something first.")
     yield* play.type(FIELD, "  Show rest days on the plan  ")
     yield* click("Send")
-    yield* play.expect(HtmlLocator.role("status")).toHaveText(/Filed as #42/)
+    // The parent shows the filed issue; the sheet asks to close.
+    yield* play.expect(HtmlLocator.role("alert")).toHaveCount(0)
+    expect(play.root.emitted).toEqual([{ _tag: "Filed", number: 42, url: "https://github.com/x/y/issues/42" }, { _tag: "Closed" }])
     expect(sent).toEqual([{ path: "/api/feedback", body: { text: "Show rest days on the plan", tab: "Plan" } }])
   }).pipe(Effect.scoped, Effect.provide(layer))
 })

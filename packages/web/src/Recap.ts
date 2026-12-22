@@ -21,7 +21,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult"
 import * as Schema from "effect/Schema"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Button } from "effect/ui/kit"
+import { Button, Meter } from "effect/ui/kit"
 import { ClimbingUI } from "./Climbing.ts"
 import { localToday, phaseBadge, phaseClass, shortDate, shortDay, workoutTitle } from "./format.ts"
 import { GUIDES, guidedProblems, roundsProgress } from "./Guide.ts"
@@ -366,10 +366,14 @@ const planCard = (h: H, impact: PlanImpact) => {
         ),
         phaseBadge(h, week.phase),
       ),
-      h.div.class("week-meter").attr("aria-hidden", "true").children(
-        h.span.style({ width: `${total === 0 ? 0 : (doneCount / total) * 100}%` }),
-      ),
-      h.p.class("week-count muted").children(`${doneCount} of ${total} sessions this week`),
+      Meter(h, {
+        props: { value: doneCount, max: Math.max(1, total) },
+        view: (meter) =>
+          meter.root(h.div.class("week-meter-block")).children(
+            meter.track(h.div.class("week-meter")).children(meter.indicator(h.div.class("week-meter-fill"))),
+            meter.label(h.span.class("week-count muted")).children(`${doneCount} of ${total} sessions this week`),
+          ),
+      }),
     ),
     h.ul.class("slots").children(
       ...week.workouts.map((w) => {
