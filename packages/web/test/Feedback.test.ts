@@ -35,9 +35,9 @@ it.live("sends feedback and shows the filed issue", () => {
     Response.json({ number: 42, url: "https://github.com/x/y/issues/42" }, { status: 201 }),
   )
   return Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(Feedback, { tab: "Plan" })
+    const play = yield* HtmlPlay.make(Feedback, { tab: "Plan", open: true })
     const click = (name: string) => play.click(HtmlLocator.role("button", { name }))
-    yield* click("Send feedback")
+    yield* play.expect(HtmlLocator.role("dialog", { name: "Send feedback" })).toExist()
     yield* click("Send")
     yield* play.expect(HtmlLocator.role("alert")).toHaveText("Write something first.")
     yield* play.type(FIELD, "  Show rest days on the plan  ")
@@ -50,8 +50,7 @@ it.live("sends feedback and shows the filed issue", () => {
 it.live("keeps the text and says why when the server refuses", () => {
   const { layer } = fetchAnswering(() => new Response("Feedback isn't set up", { status: 503 }))
   return Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(Feedback, { tab: "Today" })
-    yield* play.click(HtmlLocator.role("button", { name: "Send feedback" }))
+    const play = yield* HtmlPlay.make(Feedback, { tab: "Today", open: true })
     yield* play.type(FIELD, "Dark mode")
     yield* play.click(HtmlLocator.role("button", { name: "Send" }))
     yield* play.expect(HtmlLocator.role("alert")).toHaveText("Feedback isn't set up on this server.")

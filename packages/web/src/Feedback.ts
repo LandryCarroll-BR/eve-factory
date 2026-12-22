@@ -4,7 +4,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as Schema from "effect/Schema"
 import { Command, Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Button } from "effect/ui/kit"
+import { Button, Dialog } from "effect/ui/kit"
 
 /** The longest feedback the server takes, in characters. */
 export const MAX_FEEDBACK_LENGTH = 2000
@@ -14,7 +14,7 @@ const Tab = Schema.Literals(["Today", "Log", "Plan", "Progress"])
 const Filed = Schema.Struct({ number: Schema.Int, url: Schema.String })
 
 export const FeedbackMessage = UiSchema.TaggedEnum({
-  ClickedOpen: {},
+  Opened: {},
   ClickedCancel: {},
   UpdatedText: { text: Schema.String },
   SubmittedFeedback: {},
@@ -23,6 +23,8 @@ export const FeedbackMessage = UiSchema.TaggedEnum({
 })
 
 type FeedbackMessage = typeof FeedbackMessage.Type
+
+export const FeedbackEvents = UiSchema.TaggedEnum({ Closed: {} })
 
 const failed = (reason: string): FeedbackMessage => FeedbackMessage.FailedFeedback({ reason })
 
@@ -61,62 +63,79 @@ export class SendFeedback extends Command.Service<SendFeedback>()("climb/SendFee
 }
 
 /**
- * Feedback about the app, shown at the bottom of each tab. A short note
- * becomes a public GitHub issue that the software factory works on.
+ * Feedback about the app, in a sheet the parent opens. A short note becomes
+ * a public GitHub issue that the software factory works on.
  */
 export const Feedback = Html.component({
   name: "Feedback",
-  props: Schema.Struct({ tab: Tab }),
+  props: Schema.Struct({ tab: Tab, open: Schema.Boolean }),
   model: Schema.Struct({
-    open: Schema.Boolean,
     text: Schema.String,
     error: Schema.NullOr(Schema.String),
     filed: Schema.NullOr(Filed),
   }),
   message: FeedbackMessage,
+  events: FeedbackEvents,
 }).make({
-  init: () => ({ open: false, text: "", error: null, filed: null }),
+  init: () => ({ text: "", error: null, filed: null }),
+  onPropsChange: (props, previous) => (props.open && !previous.open ? FeedbackMessage.Opened() : undefined),
   update: {
-    ClickedOpen: ($) => $.evolve({ open: true, error: null, filed: null }),
-    ClickedCancel: ($) => $.evolve({ open: false, error: null }),
+    Opened: ($) => $.evolve({ error: null, filed: null }),
+    ClickedCancel: ($) => $.evolve({ error: null }).emit(FeedbackEvents.Closed()),
     UpdatedText: ($, { text }) => $.evolve({ text }),
     SubmittedFeedback: ($) => {
       const text = $.model.text.trim()
       if (text.length === 0) return $.evolve({ error: "Write something first." })
       return $.evolve({ error: null }).run(SendFeedback.make({ text, tab: $.props.tab }))
     },
-    SucceededFeedback: ($, filed) => $.evolve({ open: false, text: "", error: null, filed }),
+    SucceededFeedback: ($, filed) => $.evolve({ text: "", error: null, filed }).emit(FeedbackEvents.Closed()),
     FailedFeedback: ($, { reason }) => $.evolve({ error: reason }),
   },
   view: (h, model) => {
-    if (!model.open) {
-      return h.div.class("row spread").children(
-        model.filed === null
-          ? h.span()
-          : h.p.attr("role", "status").children(
-              "Thanks. Filed as ",
-              h.a.attr("href", model.filed.url).attr("target", "_blank").attr("rel", "noopener").children(`#${model.filed.number}`),
-              ".",
-            ),
-        Button(h, { onPress: FeedbackMessage.ClickedOpen() }).class("link").children("Send feedback"),
-      )
-    }
     const sending = h.isRunning(SendFeedback)
-    return h.form.class("card stack").on("submit", FeedbackMessage.SubmittedFeedback()).children(
-      h.label.children(
-        "What would make Climb Log better?",
-        h.textarea
-          .attr("rows", "4")
-          .attr("maxlength", String(MAX_FEEDBACK_LENGTH))
-          .value(model.text)
-          .on("input", ({ value }) => FeedbackMessage.UpdatedText({ text: value })),
-      ),
-      h.p.class("muted").children("This becomes a public GitHub issue that the factory works on."),
-      model.error !== null && h.p.attr("role", "alert").children(model.error),
-      h.div.class("row").children(
-        Button(h, { props: { type: "submit", disabled: sending } }).class("primary").children(sending ? "Sending…" : "Send"),
-        Button(h, { onPress: FeedbackMessage.ClickedCancel() }).children("Cancel"),
-      ),
+    return h.div.children(
+      model.filed !== null &&
+        h.p.attr("role", "status").children(
+          "Thanks. Filed as ",
+          h.a.attr("href", model.filed.url).attr("target", "_blank").attr("rel", "noopener").children(`#${model.filed.number}`),
+          ".",
+        ),
+      Dialog(h, {
+        key: "sheet",
+        props: { open: h.props.open },
+        onEmit: {
+          RequestedOpen: () => undefined,
+          RequestedClose: () => FeedbackMessage.ClickedCancel(),
+          Settled: () => undefined,
+        },
+        view: (dialog) =>
+          h.div.children(
+            dialog.portal(h.div)?.children(
+              dialog.backdrop(h.div.class("backdrop")),
+              dialog.viewport(h.div.class("sheet-viewport")).children(
+                dialog.popup(h.div.class("sheet stack")).children(
+                  dialog.title(h.h2).children("Send feedback"),
+                  h.form.class("stack").on("submit", FeedbackMessage.SubmittedFeedback()).children(
+                  h.label.children(
+                    "What would make Climb Log better?",
+                    h.textarea
+                      .attr("rows", "4")
+                      .attr("maxlength", String(MAX_FEEDBACK_LENGTH))
+                      .value(model.text)
+                      .on("input", ({ value }) => FeedbackMessage.UpdatedText({ text: value })),
+                  ),
+                  h.p.class("muted").children("This becomes a public GitHub issue that the factory works on."),
+                  model.error !== null && h.p.attr("role", "alert").children(model.error),
+                  h.div.class("row actions").children(
+                    Button(h, { element: dialog.close(h.button) }).children("Cancel"),
+                    Button(h, { props: { type: "submit", disabled: sending } }).class("primary").children(sending ? "Sending…" : "Send"),
+                  ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      }),
     )
   },
 }).pipe(Component.provide(SendFeedback.layer))
