@@ -1,6 +1,6 @@
 # The factory: what EVE gives us, and the plan
 
-The EVE agent in `agent/` is the software factory that builds Climb Log. It takes a request, changes this repository in a sandbox, proves the change with `verify`, and opens a **draft** pull request for a person to review.
+The EVE agent in `agent/` is the software factory that builds Ascent. It takes a request, changes this repository in a sandbox, proves the change with `verify`, and opens a **draft** pull request for a person to review.
 
 This page covers four things:
 
@@ -86,7 +86,7 @@ The Climbing Worker serves the Api's reads over MCP at `/mcp` (`packages/server/
 
 ### In-app feedback
 
-Climb Log has a **Send feedback** form at the bottom of each tab (`packages/web/src/Feedback.ts`). A note sent from it becomes a GitHub issue that the factory works on:
+Ascent has a **Send feedback** form at the bottom of each tab (`packages/web/src/Feedback.ts`). A note sent from it becomes a GitHub issue that the factory works on:
 
 ```
 app ─POST /api/feedback (climber session)─▶ Climbing Worker (packages/server/src/Feedback.ts)
@@ -124,7 +124,7 @@ person: "deploy main" ─▶ deploy tool: branch → sha, CI `check` green?, com
 - **After the deploy.** The workflow's last step, `scripts/smoke-deploy.ts`, checks that the app answers and that the agent token reads the dashboard over MCP. The orchestrator then reads the dashboard itself through the `climb` connection, and replies with the run's URL.
 - **Shared state.** Stage `prod` keeps its Alchemy state in the account's Cloudflare state store, so a laptop `bun run deploy` and the workflow see the same state. `concurrency: production` runs one deploy at a time.
 - **Setup.** `production` environment secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `FACTORY_AGENT_TOKEN`, `FACTORY_INTAKE_TOKEN` and `FACTORY_INTAKE_URL`. The GitHub App needs **Actions: read and write**, and the tool needs `GITHUB_APP_INSTALLATION_ID`.
-- **The Cloudflare token, least privilege.** Scope it to the one account. Grant **Workers**: Metadata Read, Content Read and Edit, and **Secrets Store**: Edit. Edit can update the Workers that exist but can't create or delete them. Secrets Store Edit is needed because Alchemy reads the state store's access token through a short-lived preview Worker bound to a Secrets Store secret: with Read only, the deploy fails with "Failed to create edge preview session". Leave Workers Admin off. If the stack ever adds a Worker, the deploy fails and says so; widen the token then. Renaming the app Worker to `climb-log` (2026-12-20) creates one Worker and deletes another, and so does every PR preview (the `preview` environment's token).
+- **The Cloudflare token, least privilege.** Scope it to the one account. Grant **Workers**: Metadata Read, Content Read and Edit, and **Secrets Store**: Edit. Edit can update the Workers that exist but can't create or delete them. Secrets Store Edit is needed because Alchemy reads the state store's access token through a short-lived preview Worker bound to a Secrets Store secret: with Read only, the deploy fails with "Failed to create edge preview session". Leave Workers Admin off. If the stack ever adds a Worker, the deploy fails and says so; widen the token then. Renaming the app Worker to `ascent` (2026-12-20) creates one Worker and deletes another, and so does every PR preview (the `preview` environment's token).
 
 ### The sandbox
 

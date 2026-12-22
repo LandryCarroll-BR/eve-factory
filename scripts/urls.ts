@@ -1,4 +1,4 @@
-// Where Climb Log is deployed (stages.ts).
+// Where Ascent is deployed (stages.ts).
 //
 //   bun run urls                 prod, then each open PR's preview (needs `gh`)
 //   bun scripts/urls.ts --stage pr-42   one stage's app URL, alone (preview.yml)

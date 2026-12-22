@@ -3,12 +3,12 @@ import { appUrl, appWorkerName, isPreviewStage, previewStage } from "../stages.t
 
 describe("stages", () => {
   it("gives prod its short, permanent URL", () => {
-    expect(appUrl("prod")).toBe("https://climb-log.carroll-landry.workers.dev")
+    expect(appUrl("prod")).toBe("https://ascent.carroll-landry.workers.dev")
   })
 
   it("gives each PR its own preview URL", () => {
     expect(previewStage(42)).toBe("pr-42")
-    expect(appUrl(previewStage(42))).toBe("https://climb-log-pr-42.carroll-landry.workers.dev")
+    expect(appUrl(previewStage(42))).toBe("https://ascent-pr-42.carroll-landry.workers.dev")
   })
 
   it.each(["pr-1", "pr-12345"])("treats %s as a preview", (stage) => {

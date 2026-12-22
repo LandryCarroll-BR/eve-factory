@@ -183,8 +183,6 @@ button:enabled:active { filter: brightness(.93); }
 .phase-deload { --phase: var(--deload); --phase-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z'/%3E%3C/svg%3E"); }
 .phase-icon { display: inline-block; flex: none; width: 1.1em; height: 1.1em; vertical-align: -.2em; background: var(--phase); mask: var(--phase-glyph) center/contain no-repeat; }
 .phase-label { display: inline-flex; align-items: center; gap: 4px; }
-.phase-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; font-size: .75rem; color: var(--muted); }
-.phase-legend > span { display: inline-flex; align-items: center; gap: 4px; }
 .phases { display: flex; flex-wrap: wrap; gap: 4px; margin-block: 6px; font-size: .8rem; }
 .phases > div { display: grid; flex-basis: 0; gap: 2px; }
 .phases > div::before { content: ""; height: 4px; background: var(--phase); border-radius: 2px; margin-bottom: 6px; }
@@ -199,6 +197,12 @@ button:enabled:active { filter: brightness(.93); }
   border-radius: 6px;
 }
 .timeline { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
+.timeline .week { grid-row: var(--row-7); grid-column: var(--col-7); }
+/* Each run of a phase's weeks is named under its tiles; only the current layout's labels show. */
+.phase-run { display: flex; align-items: center; gap: 4px; min-width: 0; margin-bottom: 6px; font-size: .75rem; font-weight: 560; color: var(--phase); }
+.phase-run.single { justify-content: center; }
+.phase-run-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phase-run.at-14 { display: none; }
 .week { text-align: center; padding: 10px 0; }
 .week.now { outline: 2px solid var(--phase); }
 .week.past { opacity: .7; }
@@ -243,8 +247,18 @@ button:enabled:active { filter: brightness(.93); }
   font-size: inherit;
   text-align: right;
 }
-.counts > span { display: inline-flex; align-items: center; gap: 2px; color: var(--phase); }
-.counts > span + span::before { content: " · "; color: var(--muted); }
+/* Phase lengths as a row of small badges: icon and weeks, each in its phase's color. */
+.counts { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; vertical-align: middle; }
+.counts > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: .85rem;
+  color: var(--phase);
+  background: color-mix(in srgb, var(--phase) 12%, var(--surface));
+}
 .prop-foot { padding: 12px var(--pad); font-size: .88rem; }
 .prop-foot .muted { font-size: .85rem; }
 .prop-foot .link { min-height: 32px; padding-inline: 0; }
@@ -489,6 +503,9 @@ button:enabled:active { filter: brightness(.93); }
   .totals { grid-template-columns: repeat(4, 1fr); }
   .phases { font-size: .93rem; }
   .timeline { grid-template-columns: repeat(14, 1fr); }
+  .timeline .week { grid-row: var(--row-14); grid-column: var(--col-14); }
+  .phase-run.at-7 { display: none; }
+  .phase-run.at-14 { display: flex; }
   .grades { grid-template-columns: repeat(10, 1fr); }
 }
 @media (pointer: fine) {

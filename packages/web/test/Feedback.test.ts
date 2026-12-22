@@ -28,7 +28,7 @@ const fetchAnswering = (response: () => Response) => {
   return { sent, layer }
 }
 
-const FIELD = HtmlLocator.label("What would make Climb Log better?")
+const FIELD = HtmlLocator.label("What would make Ascent better?")
 
 it.live("sends feedback and shows the filed issue", () => {
   const { sent, layer } = fetchAnswering(() =>

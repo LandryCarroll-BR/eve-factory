@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import { appWorkerName, isPreviewStage } from "./stages.ts"
 
-/** The Cloudflare account that hosts Climb Log and its Alchemy state. Not a secret. */
+/** The Cloudflare account that hosts Ascent and its Alchemy state. Not a secret. */
 const CLOUDFLARE_ACCOUNT_ID = "1a0fe1d152f32c8a32acb313fe87c726"
 
 export default Alchemy.Stack(

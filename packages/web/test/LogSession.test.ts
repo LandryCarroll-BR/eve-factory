@@ -138,7 +138,7 @@ it.live("keeps content and feedback aligned across tab clicks, Back and Forward"
       yield* play.expect(HtmlLocator.role("main")).toHaveText(content)
       yield* play.expect(HtmlLocator.role("alert")).toHaveCount(0)
       yield* menu("Send feedback")
-      yield* play.type(HtmlLocator.label("What would make Climb Log better?"), "Test note")
+      yield* play.type(HtmlLocator.label("What would make Ascent better?"), "Test note")
       yield* click("Send")
       yield* play.expect(HtmlLocator.role("status")).toHaveText(/Filed as #42/)
       expect(sent.shift()).toEqual({ text: "Test note", tab })

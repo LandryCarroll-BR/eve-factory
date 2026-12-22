@@ -1,9 +1,9 @@
-// Where each stage of Climb Log lives. The app Worker gets a fixed name, so its
+// Where each stage of Ascent lives. The app Worker gets a fixed name, so its
 // URL is known before a deploy: the deploy and preview workflows, `bun run urls`
 // and the factory's deploy station all use it.
 //
-//   prod     https://climb-log.carroll-landry.workers.dev
-//   pr-<N>   https://climb-log-pr-<N>.carroll-landry.workers.dev  (one per open PR)
+//   prod     https://ascent.carroll-landry.workers.dev
+//   pr-<N>   https://ascent-pr-<N>.carroll-landry.workers.dev  (one per open PR)
 
 /** The account's workers.dev subdomain. Not a secret. */
 export const WORKERS_SUBDOMAIN = "carroll-landry"
@@ -20,9 +20,9 @@ export const isPreviewStage = (stage: string): boolean => /^pr-\d+$/.test(stage)
  * (such as `alchemy dev`'s `live_<user>`) are made to fit.
  */
 export const appWorkerName = (stage: string): string => {
-  if (stage === "prod") return "climb-log"
+  if (stage === "prod") return "ascent"
   const label = stage.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "")
-  return `climb-log-${label}`.slice(0, 63).replace(/-+$/, "")
+  return `ascent-${label}`.slice(0, 63).replace(/-+$/, "")
 }
 
 /** The app's URL on a stage. */

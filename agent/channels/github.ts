@@ -57,7 +57,7 @@ export default githubChannel({
             // Filed by agent/channels/feedback.ts from the app's feedback form.
             ...(labels.includes(FEEDBACK_LABEL)
               ? [
-                  `This issue is in-app feedback from the climber, quoted in its body. Triage it first: if it isn't a clear change to Climb Log (a question, too vague to act on, or a duplicate of an open issue or PR), reply saying what you need or why (the reply is posted on the issue), and run no pipeline.`,
+                  `This issue is in-app feedback from the climber, quoted in its body. Triage it first: if it isn't a clear change to Ascent (a question, too vague to act on, or a duplicate of an open issue or PR), reply saying what you need or why (the reply is posted on the issue), and run no pipeline.`,
                 ]
               : []),
           ],

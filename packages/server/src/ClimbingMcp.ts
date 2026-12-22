@@ -20,9 +20,9 @@ export const MCP_EXPOSED = ["ClimberDashboard.get", "ClimbSessionDetail.get"] as
 export const ClimbingMcp = DomainAi.toMcp(ClimberApi, { expose: MCP_EXPOSED }).pipe(
   Layer.provide(
     McpServer.layerHttpRequestScoped({
-      name: "climb-log",
+      name: "ascent",
       version: "1.0.0",
-      description: "Read a climber's dashboard and logged sessions in Climb Log.",
+      description: "Read a climber's dashboard and logged sessions in Ascent.",
       path: "/mcp",
       protocols: [McpProtocol.v2026_07_28],
     }),
