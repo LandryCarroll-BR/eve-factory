@@ -4,18 +4,20 @@ import { GRADES, Grade, gradeIndex, offset } from "@climb/domain/Grade"
 import type { Circuit } from "@climb/domain/ClimbSession/Circuit"
 import { circuitBand, Phase, WORKOUTS, Workout, WorkoutType } from "@climb/domain/Training/Periodization"
 import type { Video } from "@climb/domain/ClimbSession/Video"
+import * as Clock from "effect/Clock"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as AsyncResult from "effect/reactivity/AsyncResult"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import { Command, Subscription, UiSchema, View } from "effect/ui"
-import { Html } from "effect/ui/html"
+import { Html, HtmlSubscription } from "effect/ui/html"
 import { Button, Dialog, Form, makeToggleGroup, Progress } from "effect/ui/kit"
 import { Clips, deleteVideoFiles } from "./Clips.ts"
 import { ClimbingUI } from "./Climbing.ts"
 import { describeFailure, phaseBadge, phaseClass, workoutTitle } from "./format.ts"
 import { AppSelect, Disclosure, itemsOf, TextAreaField } from "./kit.ts"
+import { RestStore } from "./rest.ts"
 import {
   bandGrades,
   clock,
@@ -66,7 +68,15 @@ export const LogSessionMessage = UiSchema.TaggedEnum({
   NudgedPick: { picks: Schema.Array(Grade) },
   SelectedGuideGrade: { grade: Grade },
   ClickedNextProblem: {},
-  Ticked: {},
+  /** The time now (epoch ms): the countdown catches up to it. */
+  Ticked: { now: Schema.Finite },
+  /** A rest began, kept so it outlives the page. */
+  StartedRest: { ends: Schema.Finite, total: Schema.Int },
+  /** On mount: the rest kept from before a reload or the app being closed, if any. */
+  RestoredRest: { ends: Schema.NullOr(Schema.Finite), total: Schema.Int, now: Schema.Finite },
+  /** The page was hidden or shown again, as when switching apps or locking the phone. */
+  ChangedVisibility: { visible: Schema.Boolean },
+  SavedRest: {},
   ClickedMoreRest: {},
   ClickedSkipRest: {},
   // Circuits
@@ -109,8 +119,14 @@ export const LogSessionModel = Schema.Struct({
   guideGrade: Schema.NullOr(Grade),
   /** In an attempts workout, start a new problem instead of the last one. */
   fresh: Schema.Boolean,
-  /** Seconds of rest left; the timer ticks while this is above 0. */
+  /** Seconds of rest left, as shown; the timer runs while this is above 0. */
   restLeft: Schema.Int,
+  /**
+   * When the rest ends (epoch ms), or `null` until the clock is read. The
+   * countdown is worked out from it, not from ticks, so it stays right while
+   * the page is hidden and the browser holds its timers back.
+   */
+  restEnds: Schema.NullOr(Schema.Finite),
   /** How long the current rest is in all, for the countdown ring. */
   restTotal: Schema.Int,
   /** The rest ran out: time for the next go. */
@@ -635,6 +651,65 @@ const sheet = (
       ),
   })
 
+/** Read the clock, keep the rest, and say when it ends. */
+const StartRest = Command.make(
+  "climb/StartRest",
+  { args: { sessionId: Schema.String, seconds: Schema.Int } },
+  ({ sessionId, seconds }) =>
+    Effect.gen(function* () {
+      const ends = (yield* Clock.currentTimeMillis) + seconds * 1000
+      yield* (yield* RestStore).save(sessionId, { ends, total: seconds })
+      return LogSessionMessage.StartedRest({ ends, total: seconds })
+    }),
+)
+
+/** Keep a rest that changed, such as after +30s. */
+const SaveRest = Command.make(
+  "climb/SaveRest",
+  { args: { sessionId: Schema.String, ends: Schema.Finite, total: Schema.Int } },
+  ({ sessionId, ends, total }) =>
+    Effect.gen(function* () {
+      yield* (yield* RestStore).save(sessionId, { ends, total })
+      return LogSessionMessage.SavedRest()
+    }),
+)
+
+/** Forget a rest that ended, was skipped, or no longer applies. */
+const ClearRest = Command.make(
+  "climb/ClearRest",
+  { args: { sessionId: Schema.String } },
+  ({ sessionId }) =>
+    Effect.gen(function* () {
+      yield* (yield* RestStore).clear(sessionId)
+      return LogSessionMessage.SavedRest()
+    }),
+)
+
+/** On mount: pick up a rest kept from before. */
+const LoadRest = Command.make(
+  "climb/LoadRest",
+  { args: { sessionId: Schema.String } },
+  ({ sessionId }) =>
+    Effect.gen(function* () {
+      const kept = yield* (yield* RestStore).load(sessionId)
+      const now = yield* Clock.currentTimeMillis
+      return Option.match(kept, {
+        onNone: () => LogSessionMessage.RestoredRest({ ends: null, total: 0, now }),
+        onSome: ({ ends, total }) => LogSessionMessage.RestoredRest({ ends, total, now }),
+      })
+    }),
+)
+
+/** The time now, to catch the countdown up at once. */
+const ReadClock = Command.make(
+  "climb/ReadClock",
+  { args: {} },
+  () => Effect.map(Clock.currentTimeMillis, (now) => LogSessionMessage.Ticked({ now })),
+)
+
+/** Whole seconds left until `ends`, rounded up so `0:00` never shows while resting. */
+const secondsLeft = (ends: number, now: number) => Math.max(0, Math.ceil((ends - now) / 1000))
+
 const failed = (failure: Parameters<typeof describeFailure>[0]) => LogSessionMessage.FailedCommand({ reason: describeFailure(failure) })
 
 /**
@@ -664,9 +739,9 @@ export const LogSession = Html.component({
     detail: { query: ClimbingUI.ClimbSessionDetail, args: ({ props }) => ({ key: props.sessionId }) },
   },
 }).make({
-  init: ({ props }) => {
-    const workout = props.planned?.workout
-    return {
+  init: ($) => {
+    const workout = $.props.planned?.workout
+    return $.set({
       grade: workout?.low ?? "V3",
       attempts: 1,
       outcome: "Flash",
@@ -679,12 +754,17 @@ export const LogSession = Html.component({
       guideGrade: null,
       fresh: false,
       restLeft: 0,
+      restEnds: null,
       restTotal: 0,
       rested: false,
       status: null,
       howOpen: false,
       drawerOpen: false,
-    }
+    }).run(
+      // A rest running when the app was closed or reloaded carries on. Back and
+      // forward restore the Model, rest included, so they skip this.
+      LoadRest.make({ sessionId: $.props.sessionId }).pipe(Command.skipOnRestore),
+    )
   },
   // A menu action opening a sheet is the next action: the last status goes.
   onPropsChange: (props, previous) =>
@@ -694,8 +774,20 @@ export const LogSession = Html.component({
       : undefined,
   subscriptions: ({ model }) => [
     // Stream.tick fires once at once; the first second of rest starts after it.
-    model.restLeft > 0 &&
-      Subscription.make("rest", Stream.tick("1 second").pipe(Stream.drop(1), Stream.as(LogSessionMessage.Ticked()))),
+    // Each tick reads the clock, so a tick held back while the page was hidden
+    // still lands on the right time.
+    model.restEnds !== null &&
+      Subscription.make(
+        "rest",
+        Stream.tick("1 second").pipe(
+          Stream.drop(1),
+          Stream.mapEffect(() => Clock.currentTimeMillis),
+          Stream.map((now) => LogSessionMessage.Ticked({ now })),
+        ),
+      ),
+    // Back from another app: catch up now, not at the next tick.
+    model.restEnds !== null &&
+      HtmlSubscription.onVisibility((visible) => LogSessionMessage.ChangedVisibility({ visible })),
   ],
   update: {
     SelectedGrade: ($, { grade }) => $.evolve({ grade, status: null }),
@@ -764,29 +856,66 @@ export const LogSession = Html.component({
           }),
         ),
       ),
-    SucceededFinish: ($) => $.emit(LogSessionEvents.Finished()),
+    SucceededFinish: ($) =>
+      $.evolve({ restLeft: 0, restEnds: null }).run(ClearRest.make({ sessionId: $.props.sessionId })).emit(LogSessionEvents.Finished()),
     FailedCommand: ($, { reason }) => $.evolve({ error: reason }),
     // A guided go logs (or updates) its problem, then rests if the workout calls for it.
-    ClickedGuided: ($, { problem, rest, fresh }) =>
-      $.evolve({ restLeft: rest, restTotal: rest, rested: false, fresh, error: null, status: null }).run(
-        ClimbingUI.LogProblem.make({ input: { sessionId: $.props.sessionId, problem } }).pipe(
-          Command.match({ onSuccess: () => LogSessionMessage.SucceededGuided(), onFailure: failed }),
-        ),
-      ),
+    // The countdown shows at once; it runs once StartRest has read the clock.
+    ClickedGuided: ($, { problem, rest, fresh }) => {
+      const sessionId = $.props.sessionId
+      return $.evolve({ restLeft: rest, restEnds: null, restTotal: rest, rested: false, fresh, error: null, status: null })
+        .run(
+          ClimbingUI.LogProblem.make({ input: { sessionId, problem } }).pipe(
+            Command.match({ onSuccess: () => LogSessionMessage.SucceededGuided(), onFailure: failed }),
+          ),
+        )
+        .run(rest > 0 ? StartRest.make({ sessionId, seconds: rest }) : ClearRest.make({ sessionId }))
+    },
     SucceededGuided: ($) => $.model,
     NudgedPick: ($, { picks }) => $.evolve({ picks, status: null }),
     SelectedGuideGrade: ($, { grade }) => $.evolve({ guideGrade: grade, status: null }),
     ClickedNextProblem: ($) => $.evolve({ fresh: true, status: null }),
-    // A tick that lands after Skip finds no rest left, and changes nothing.
-    Ticked: ($) =>
+    // A tick that lands after Skip finds no rest under way, and changes nothing.
+    Ticked: ($, { now }) => {
+      const ends = $.model.restEnds
+      if (ends === null) return $.model
+      const left = secondsLeft(ends, now)
+      return left === 0
+        ? $.evolve({ restLeft: 0, restEnds: null, rested: true }).run(ClearRest.make({ sessionId: $.props.sessionId }))
+        : $.evolve({ restLeft: left })
+    },
+    // Skip or +30s before the clock was read leaves nothing to start.
+    StartedRest: ($, { ends, total }) =>
       $.model.restLeft === 0
-        ? $.model
-        : $.model.restLeft === 1
-          ? $.evolve({ restLeft: 0, rested: true })
-          : $.evolve({ restLeft: $.model.restLeft - 1 }),
-    ClickedMoreRest: ($) =>
-      $.evolve({ restLeft: $.model.restLeft + 30, restTotal: Math.max($.model.restTotal, $.model.restLeft + 30), status: null }),
-    ClickedSkipRest: ($) => $.evolve({ restLeft: 0, rested: false, status: null }),
+        ? $.run(ClearRest.make({ sessionId: $.props.sessionId }))
+        : $.model.restLeft === total
+          ? $.evolve({ restEnds: ends })
+          : (() => {
+            // +30s was pressed before the clock was read.
+            const moved = ends + ($.model.restLeft - total) * 1000
+            const restTotal = Math.max($.model.restTotal, total)
+            return $.evolve({ restEnds: moved, restTotal })
+              .run(SaveRest.make({ sessionId: $.props.sessionId, ends: moved, total: restTotal }))
+          })(),
+    RestoredRest: ($, { ends, total, now }) => {
+      // A rest already under way on this screen wins over what was kept.
+      if (ends === null || $.model.restEnds !== null || $.model.restLeft > 0) return $.model
+      const left = secondsLeft(ends, now)
+      return left === 0
+        ? $.evolve({ rested: true }).run(ClearRest.make({ sessionId: $.props.sessionId }))
+        : $.evolve({ restLeft: left, restEnds: ends, restTotal: Math.max(total, left), rested: false })
+    },
+    ChangedVisibility: ($, { visible }) => (visible && $.model.restEnds !== null ? $.run(ReadClock.make({})) : $.model),
+    SavedRest: ($) => $.model,
+    ClickedMoreRest: ($) => {
+      const restLeft = $.model.restLeft + 30
+      const restTotal = Math.max($.model.restTotal, restLeft)
+      const ends = $.model.restEnds
+      const next = $.evolve({ restLeft, restEnds: ends === null ? null : ends + 30_000, restTotal, status: null })
+      return ends === null ? next : next.run(SaveRest.make({ sessionId: $.props.sessionId, ends: ends + 30_000, total: restTotal }))
+    },
+    ClickedSkipRest: ($) =>
+      $.evolve({ restLeft: 0, restEnds: null, rested: false, status: null }).run(ClearRest.make({ sessionId: $.props.sessionId })),
     ClickedAddCircuit: ($) => $.evolve({ status: null }).emit(LogSessionEvents.RequestedCircuit()),
     SelectedCircuit: ($, { type }) => {
       const planned = $.props.planned
@@ -800,7 +929,8 @@ export const LogSession = Html.component({
     },
     // A new circuit starts fresh: its own picks and grade, and no rest carried over.
     SucceededAddCircuit: ($) =>
-      $.evolve({ picks: [], guideGrade: null, fresh: false, restLeft: 0, restTotal: 0, rested: false })
+      $.evolve({ picks: [], guideGrade: null, fresh: false, restLeft: 0, restEnds: null, restTotal: 0, rested: false })
+        .run(ClearRest.make({ sessionId: $.props.sessionId }))
         .emit(LogSessionEvents.ClosedCircuitSheet()),
     RequestedCloseCircuit: ($) => $.evolve({ error: null }).emit(LogSessionEvents.ClosedCircuitSheet()),
   },

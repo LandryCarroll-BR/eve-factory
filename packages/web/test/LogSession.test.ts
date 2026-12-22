@@ -23,6 +23,7 @@ import { App, AppRoute, appRouterOptions } from "../src/App.ts"
 import { ClimbingUI } from "../src/Climbing.ts"
 import { notice } from "./kit.ts"
 import { LogSession, type PlannedSession } from "../src/LogSession.ts"
+import { memoryRestStore, RestStore } from "../src/rest.ts"
 
 /** The whole model in memory, with every call signed in as the climber. */
 const Client = ClimberApi.layerClientInProcess.pipe(
@@ -38,7 +39,9 @@ const sessionId = ClimbSessionId.make("s-1")
 /** What the last log did. `<output>` is a status too, so find it by its class. */
 const loggedStatus = Locator.attr("class", "status")
 
-const testLayers = Layer.mergeAll(Client, TestHost.layer(), FetchHttpClient.layer)
+/** Rest is kept in memory, fresh for each test. */
+const Rests = Layer.sync(RestStore, memoryRestStore)
+const testLayers = Layer.mergeAll(Client, TestHost.layer(), FetchHttpClient.layer, Rests)
 const router = (history = Router.memoryHistory()) => Router.memory({ ...appRouterOptions, history })
 const appLayers = (history?: ReturnType<typeof Router.memoryHistory>) => Layer.merge(testLayers, router(history))
 
@@ -603,6 +606,54 @@ it.effect("works a limit problem attempt by attempt, with rest after each", () =
     yield* click("Skip")
     yield* click("New problem")
     yield* play.expect(HtmlLocator.role("heading", { name: "Problem 3" })).toExist()
+  }).pipe(Effect.scoped, Effect.provide(testLayers)),
+)
+
+it.effect("keeps resting by the clock across a hidden page, a reload, and the app being closed", () =>
+  Effect.gen(function* () {
+    yield* startSession
+    const limit: PlannedSession = {
+      workout: { slot: 0, type: "LimitBouldering", low: "V5", high: "V6" },
+      phase: "Strength",
+      baseline: "V6",
+    }
+    const timer = HtmlLocator.role("timer", { name: "Rest" })
+    yield* Effect.gen(function* () {
+      const { play, click } = yield* mountLog(limit)
+      yield* click("Fell")
+      yield* play.expect(timer).toHaveText(/4:00/)
+      // Away in another app: back on the page, the time is where the clock says.
+      yield* TestHost.setVisible(false)
+      yield* TestClock.adjust("30 seconds")
+      yield* TestHost.setVisible(true)
+      yield* play.expect(timer).toHaveText(/3:30/)
+      yield* click("+30s")
+      yield* play.expect(timer).toHaveText(/4:00/)
+    }).pipe(Effect.scoped)
+
+    // Closed for a minute: a fresh mount picks the rest back up.
+    yield* TestClock.adjust("1 minute")
+    yield* Effect.gen(function* () {
+      const { play } = yield* mountLog(limit)
+      yield* play.expect(timer).toHaveText(/3:00/)
+      yield* play.expect(HtmlLocator.role("button", { name: "Sent" })).toHaveCount(0)
+    }).pipe(Effect.scoped)
+
+    // Back after the rest ran out: time to climb.
+    yield* TestClock.adjust("5 minutes")
+    const { play, click } = yield* mountLog(limit)
+    yield* play.expect(timer).toHaveCount(0)
+    yield* play.expect(HtmlLocator.role("status")).toHaveText("Go!")
+    yield* play.expect(HtmlLocator.role("heading", { name: "Attempt 2" })).toExist()
+
+    // A skipped rest stays skipped after a reload.
+    yield* click("Fell")
+    yield* click("Skip")
+    yield* Effect.gen(function* () {
+      const { play } = yield* mountLog(limit)
+      yield* play.expect(timer).toHaveCount(0)
+      yield* play.expect(HtmlLocator.role("button", { name: "Fell" })).toHaveCount(1)
+    }).pipe(Effect.scoped)
   }).pipe(Effect.scoped, Effect.provide(testLayers)),
 )
 
