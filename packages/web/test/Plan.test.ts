@@ -74,7 +74,7 @@ const inWeekSeven = Effect.gen(function* () {
   return { client, play, button, click: (name: string | RegExp) => play.click(button(name)) }
 })
 
-it.live("marks each phase with its icon, and names the phases under the timeline", () =>
+it.live("marks each phase with its icon, and names each phase under its weeks", () =>
   Effect.gen(function* () {
     const { play } = yield* inWeekSeven
     const icon = (phase: string) =>
@@ -84,7 +84,10 @@ it.live("marks each phase with its icon, and names the phases under the timeline
     for (const phase of ["capacity", "strength", "power", "deload"]) {
       yield* play.expect(Locator.inside(counts, icon(phase))).toHaveCount(1)
     }
-    yield* play.expect(Locator.className("phase-legend")).toHaveText(/Capacity.*Strength.*Power.*Deload/)
+    // Under the timeline, each run of a phase's weeks is named (in both the 7 and 14 column layouts).
+    const run = (phase: string) => Locator.and(Locator.className("phase-run"), Locator.className("at-14"), Locator.className(`phase-${phase}`))
+    yield* play.expect(run("capacity")).toHaveText("Capacity")
+    yield* play.expect(run("strength")).toHaveText("Strength")
   }).pipe(Effect.provide(layers)))
 
 it.live("edits phase lengths in a sheet, within 12-17 weeks, keeping finished phases", () =>
