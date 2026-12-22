@@ -19,7 +19,7 @@ export const timeline = <M>(h: Html.H<M>, phases: ReadonlyArray<Phase>, done: nu
     ),
     h.div.class("phase-legend").attr("aria-hidden", "true").children(
       ...PHASES.filter((phase) => phases.includes(phase)).map((phase) =>
-        h.span.key(phase).class(phaseClass(phase)).children(phaseIcon(h, phase), phase),
+        h.span.key(phase).class("badge", phaseClass(phase)).children(phaseIcon(h, phase), phase),
       ),
     ),
   )
