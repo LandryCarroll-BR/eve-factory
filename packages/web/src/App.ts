@@ -5,12 +5,13 @@ import { PlannedWorkout } from "@climb/domain/ClimbSession/PlannedWorkout"
 import { type Grade, gradeIndex, hardest } from "@climb/domain/Grade"
 import { type Cycle, dayOf, type Week, WORKOUTS, weekOn } from "@climb/domain/Training/Periodization"
 import * as Effect from "effect/Effect"
+import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as AsyncResult from "effect/reactivity/AsyncResult"
 import * as Schema from "effect/Schema"
 import { Command, Component, Route, Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { AlertDialog, Avatar, Button, Menu } from "effect/ui/kit"
+import { AlertDialog, Avatar, Button, Menu, NavigationLinks, Toaster, ToasterRelay, ToastProvider } from "effect/ui/kit"
 import { AuthClient } from "./auth.ts"
 import { ClimbingUI } from "./Climbing.ts"
 import { Feedback } from "./Feedback.ts"
@@ -56,7 +57,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   SelectedDelete: { sessionId: Schema.NullOr(ClimbSessionId) },
   ConfirmedDelete: { sessionId: ClimbSessionId },
   SucceededDelete: { sessionId: ClimbSessionId },
-  SucceededPlanChange: { notice: Schema.String },
+  ReceivedNotice: { notice: Schema.String },
+  FiledFeedback: { number: Schema.Int, url: Schema.String },
   OpenedMenu: {},
   ClosedMenu: {},
   PickedMenuItem: { value: Schema.String },
@@ -86,7 +88,7 @@ export class SendSignOut extends Command.Service<SendSignOut>()("climb/SendSignO
           Effect.flatMap(() =>
             Effect.sync(() => {
               location.reload()
-              return AppMessage.SucceededPlanChange({ notice: "Signed out." })
+              return AppMessage.ReceivedNotice({ notice: "Signed out." })
             }),
           ),
           Effect.catch((error) => Effect.succeed(AppMessage.FailedCommand({ reason: error.message }))),
@@ -94,6 +96,31 @@ export class SendSignOut extends Command.Service<SendSignOut>()("climb/SendSignO
     }),
   )
 }
+
+/** A link toast carries its URL as the description. */
+const LINK_TOAST = "link"
+
+/**
+ * Show a notice as a toast. Every notice shares one id, so a new one replaces
+ * the last, as the single status line did before.
+ */
+export class ShowNotice extends Command.Service<ShowNotice>()("climb/ShowNotice", {
+  args: { title: Schema.String, link: Schema.optional(Schema.String) },
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const toaster = yield* Toaster
+      return ({ title, link }) =>
+        toaster.add(
+          link === undefined
+            ? { id: "notice", title, type: "success" }
+            : { id: "notice", title, description: link, type: LINK_TOAST, timeout: 10_000 },
+        )
+    }),
+  )
+}
+
+const showNotice = (title: string, link?: string) => ShowNotice.make({ title, link })
 
 export const AppProps = Schema.Struct({
   route: AppRoute,
@@ -115,7 +142,6 @@ export const AppModel = Schema.Struct({
   confirming: Schema.NullOr(ClimbSessionId),
   /** How many sessions this page has started, for the next session id. */
   started: Schema.Int,
-  notice: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
   menuOpen: Schema.Boolean,
   userMenuOpen: Schema.Boolean,
@@ -452,7 +478,6 @@ export const App = Html.component({
     session: null,
     confirming: null,
     started: 0,
-    notice: null,
     error: null,
     ...closed,
   }),
@@ -462,16 +487,15 @@ export const App = Html.component({
   update: {
     ChangedRoute: ($, { route }) => {
       const tab = section(route)
-      // Finish and delete already selected their destination with a notice.
-      return $.evolve({ route, tab, confirming: null, ...closed, error: null, notice: tab === $.model.tab ? $.model.notice : null })
+      return $.evolve({ route, tab, confirming: null, ...closed, error: null })
     },
     ClickedTab: ($, { tab }) => {
       if (tab === "Log" && $.model.session === null) return $.model
       if (tab !== "Log" && tab !== $.model.route._tag) return $.run(navigate(tab))
       // Log overlays the current section, so leaving it may not change the URL.
-      return $.evolve({ tab, confirming: null, ...closed, notice: null, error: null })
+      return $.evolve({ tab, confirming: null, ...closed, error: null })
     },
-    SelectedDelete: ($, { sessionId }) => $.evolve({ confirming: sessionId, notice: null, error: null }),
+    SelectedDelete: ($, { sessionId }) => $.evolve({ confirming: sessionId, error: null }),
     ConfirmedDelete: ($, { sessionId }) =>
       $.evolve({ confirming: null }).run(
         ClimbingUI.DeleteClimbSession.make({ input: { sessionId } }).pipe(
@@ -488,9 +512,8 @@ export const App = Html.component({
       const next = $.evolve({
         session: active ? null : $.model.session,
         tab: exitLog ? "Today" : $.model.tab,
-        notice: "Session deleted.",
         error: null,
-      })
+      }).run(showNotice("Session deleted."))
       return exitLog ? next.run(navigate("Today")) : exitRecap ? next.run(navigate("Progress")) : next
     },
     ClickedStartSession: ($, { plannedWorkout }) => {
@@ -507,20 +530,21 @@ export const App = Html.component({
       )
     },
     SucceededStartSession: ($, { sessionId }) =>
-      $.evolve({ session: sessionId, tab: "Log", confirming: null, ...closed, notice: null, error: null }),
+      $.evolve({ session: sessionId, tab: "Log", confirming: null, ...closed, error: null }),
     ClickedResume: ($, { sessionId }) =>
-      $.evolve({ session: sessionId, tab: "Log", confirming: null, ...closed, notice: null, error: null }),
+      $.evolve({ session: sessionId, tab: "Log", confirming: null, ...closed, error: null }),
     // The recap is the end of a session, like the end of a run.
     FinishedSession: ($, { sessionId }) =>
-      $.evolve({ session: null, tab: "Progress", confirming: null, ...closed, notice: null, error: null })
+      $.evolve({ session: null, tab: "Progress", confirming: null, ...closed, error: null })
         .run(openRecap(sessionId)),
-    ClickedSession: ($, { sessionId }) => $.evolve({ notice: null, error: null }).run(openRecap(sessionId)),
-    ClickedDone: ($) => $.evolve({ notice: null, error: null }).run(navigate("Today")),
-    SucceededPlanChange: ($, { notice }) => $.evolve({ notice, error: null }),
+    ClickedSession: ($, { sessionId }) => $.evolve({ error: null }).run(openRecap(sessionId)),
+    ClickedDone: ($) => $.evolve({ error: null }).run(navigate("Today")),
+    ReceivedNotice: ($, { notice }) => $.evolve({ error: null }).run(showNotice(notice)),
+    FiledFeedback: ($, { number, url }) => $.run(showNotice(`Thanks. Filed as #${number}.`, url)),
     OpenedMenu: ($) => $.evolve({ menuOpen: true }),
     ClosedMenu: ($) => $.evolve({ menuOpen: false }),
     PickedMenuItem: ($, { value }) => {
-      const next = $.evolve({ menuOpen: false, notice: null, error: null })
+      const next = $.evolve({ menuOpen: false, error: null })
       switch (value as MenuValue) {
         case "circuit":
           return next.evolve({ circuitSheet: true })
@@ -537,7 +561,7 @@ export const App = Html.component({
     OpenedUserMenu: ($) => $.evolve({ userMenuOpen: true }),
     ClosedUserMenu: ($) => $.evolve({ userMenuOpen: false }),
     PickedUserMenuItem: ($, { value }) => {
-      const next = $.evolve({ userMenuOpen: false, notice: null, error: null })
+      const next = $.evolve({ userMenuOpen: false, error: null })
       switch (value as UserMenuValue) {
         case "feedback":
           return next.evolve({ feedbackOpen: true })
@@ -548,9 +572,9 @@ export const App = Html.component({
       }
     },
     ClosedLogSheet: ($) => $.evolve({ logSheet: false }),
-    RequestedCircuit: ($) => $.evolve({ circuitSheet: true, notice: null, error: null }),
+    RequestedCircuit: ($) => $.evolve({ circuitSheet: true, error: null }),
     ClosedCircuitSheet: ($) => $.evolve({ circuitSheet: false }),
-    RequestedFinish: ($) => $.evolve({ finishing: true, notice: null, error: null }),
+    RequestedFinish: ($) => $.evolve({ finishing: true, error: null }),
     ClosedFinish: ($) => $.evolve({ finishing: false }),
     ClosedFeedback: ($) => $.evolve({ feedbackOpen: false }),
     FailedCommand: ($, { reason }) => $.evolve({ error: reason }),
@@ -589,47 +613,87 @@ export const App = Html.component({
             return Plan(h, {
               key: `${dashboard.plan.current.number}`,
               props: { climberId: h.props.climberId, today: h.props.today, plan: dashboard.plan },
-              onEmit: { Changed: ({ notice }) => AppMessage.SucceededPlanChange({ notice }) },
+              onEmit: { Changed: ({ notice }) => AppMessage.ReceivedNotice({ notice }) },
             })
           case "Progress":
             return recapView(h, model, dashboard) ?? progressView(h, dashboard, model)
         }
       },
     })
-    return h.div.children(
-      h.div.class("topbar").children(
-        h.div.class("brand").children("Ascent"),
-        h.nav.class("tabs").attr("aria-label", "Sections").children(
-          ...tabs.map((tab) =>
-            Button(h, { onPress: AppMessage.ClickedTab({ tab }) })
-              .key(tab)
-              .attr("aria-current", model.tab === tab ? "page" : "false")
-              .children(h.span.class("icon", tab).attr("aria-hidden", "true"), tab),
+    return ToastProvider(h, {
+      props: { limit: 3 },
+      view: (toasts) =>
+        h.div.children(
+          h.div.class("topbar").children(
+            h.div.class("brand").children("Ascent"),
+            tabBar(h, model, tabs),
+            userMenu(h, model, h.props.name),
+          ),
+          h.header.class("header").children(
+            h.h1(model.tab === "Log" ? "Session" : recapOf(model.route) !== null ? "Session recap" : model.tab),
+            h.div.class("header-end").children(
+              h.span.class("muted").children(shortDate(h.props.today)),
+              actionsMenu(h, model, guided),
+            ),
+          ),
+          h.main.class("stack").children(
+            model.error !== null && h.p.attr("role", "alert").children(model.error),
+            content,
+            Feedback(h, {
+              key: model.tab,
+              props: { tab: model.tab, open: model.feedbackOpen },
+              onEmit: {
+                Closed: () => AppMessage.ClosedFeedback(),
+                Filed: ({ number, url }) => AppMessage.FiledFeedback({ number, url }),
+              },
+            }),
+            deleteDialog(h, model),
+          ),
+          ToasterRelay(h, {}),
+          toasts.viewport(h.div.class("toasts")).children(
+            ...toasts.toasts.map((toast) =>
+              toasts.root({ element: h.div.class("toast"), toast }).children(
+                toasts.content({ element: h.div.class("toast-content"), toast }).children(
+                  toasts.title({ element: h.p.class("toast-title"), toast }).children(toast.title),
+                  toast.type === LINK_TOAST && toast.description !== undefined &&
+                    toasts.description({ element: h.a.attr("href", toast.description).attr("target", "_blank").attr("rel", "noopener"), toast })
+                      .children("View issue"),
+                ),
+                // Drawn by CSS, so the toast's text is only its message.
+                toasts.close({ element: h.button.class("toast-close").attr("aria-label", "Dismiss"), toast }),
+              ),
+            ),
           ),
         ),
-        userMenu(h, model, h.props.name),
-      ),
-      h.header.class("header").children(
-        h.h1(model.tab === "Log" ? "Session" : recapOf(model.route) !== null ? "Session recap" : model.tab),
-        h.div.class("header-end").children(
-          h.span.class("muted").children(shortDate(h.props.today)),
-          actionsMenu(h, model, guided),
+    })
+  },
+}).pipe(
+  Component.provide(Layer.mergeAll(SendSignOut.layer, ShowNotice.layer).pipe(Layer.provideMerge(Toaster.layer))),
+)
+
+/**
+ * The sections as links, so each has its URL. A press goes through
+ * `ClickedTab`, which the router then skips: Log has no route of its own and
+ * overlays the section under it, so it links to the current URL.
+ */
+const tabBar = (h: H, model: AppModel, tabs: ReadonlyArray<Tab>) =>
+  NavigationLinks(h, {
+    view: (nav) =>
+      nav.root(h.nav.class("tabs").attr("aria-label", "Sections")).children(
+        nav.list(h.ul.class("tab-list")).children(
+          ...tabs.map((tab) =>
+            nav.item(h.li.key(tab)).children(
+              nav.link({
+                element: h.a
+                  .attr("href", tab === "Log" ? AppRoute.print(model.route) : AppRoute[tab].href())
+                  .on("click", AppMessage.ClickedTab({ tab }), { preventDefault: true }),
+                active: model.tab === tab,
+              }).children(h.span.class("icon", tab).attr("aria-hidden", "true"), tab),
+            ),
+          ),
         ),
       ),
-      h.main.class("stack").children(
-        model.notice !== null && h.p.attr("role", "status").children(model.notice),
-        model.error !== null && h.p.attr("role", "alert").children(model.error),
-        content,
-        Feedback(h, {
-          key: model.tab,
-          props: { tab: model.tab, open: model.feedbackOpen },
-          onEmit: { Closed: () => AppMessage.ClosedFeedback() },
-        }),
-        deleteDialog(h, model),
-      ),
-    )
-  },
-}).pipe(Component.provide(SendSignOut.layer))
+  })
 
 /** The planned workout an open session carries out, if it is in the running cycle. */
 const plannedSession = (dashboard: Dashboard, sessionId: ClimbSessionId): PlannedSession | null => {

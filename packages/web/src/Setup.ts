@@ -13,9 +13,10 @@ import {
 import * as Schema from "effect/Schema"
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Button, Input, RadioGroup } from "effect/ui/kit"
+import { Button, Form, RadioGroup } from "effect/ui/kit"
 import { ClimbingUI } from "./Climbing.ts"
 import { describeFailure, phaseClass, phaseIcon } from "./format.ts"
+import { AppSelect, itemsOf, TextField } from "./kit.ts"
 
 /** What each type of plan does, in a line. */
 export const PLAN_TYPE_BLURB: Record<PlanType, string> = {
@@ -103,7 +104,10 @@ export const Setup = Html.component({
   view: (h, model) => {
     const preview = settingsFor(model.type, model.baselineGrade, model.sessionsPerWeek, h.props.last ?? null)
     const phases = phasesFor(preview)
-    return h.form.class("card stack setup").attr("aria-label", "Start a training plan").on("submit", SetupMessage.SubmittedSetup()).children(
+    return Form(h, {
+      onEmit: { Submitted: () => SetupMessage.SubmittedSetup() },
+      view: (form) =>
+    form.root(h.form.class("card stack setup").attr("aria-label", "Start a training plan")).children(
       h.div.class("banner stack").children(
         h.h2("Start a training plan"),
         h.p.class("muted").children(
@@ -135,29 +139,26 @@ export const Setup = Html.component({
           )
         }),
       ),
-      h.label.children(
-        "Hardest grade you send reliably",
-        h.select
-          .value(model.baselineGrade)
-          .on("change", ({ value }) => SetupMessage.SelectedBaseline({ grade: value as Grade }))
-          .children(...GRADES.map((g) => h.option.key(g).attr("value", g).children(g))),
-      ),
-      h.label.children(
-        "Gym sessions per week",
-        h.select
-          .value(String(model.sessionsPerWeek))
-          .on("change", ({ value }) => SetupMessage.SelectedSessionsPerWeek({ sessionsPerWeek: Number(value) }))
-          .children(...[1, 2, 3, 4, 5].map((n) => h.option.key(String(n)).attr("value", String(n)).children(String(n)))),
-      ),
-      h.label.children(
-        "Start on",
-        Input(h, {
-          props: { value: model.startsOn },
-          onUpdate: ({ value }) => SetupMessage.UpdatedStartsOn({ startsOn: value }),
-        }).attr("type", "date").attr("required", ""),
-      ),
+      AppSelect(h, {
+        key: "baseline",
+        props: { label: "Hardest grade you send reliably", value: model.baselineGrade, items: itemsOf(GRADES), variant: "field" },
+        onEmit: { Picked: ({ value }) => SetupMessage.SelectedBaseline({ grade: value as Grade }) },
+      }),
+      AppSelect(h, {
+        key: "sessions",
+        props: { label: "Gym sessions per week", value: String(model.sessionsPerWeek), items: itemsOf([1, 2, 3, 4, 5]), variant: "field" },
+        onEmit: { Picked: ({ value }) => SetupMessage.SelectedSessionsPerWeek({ sessionsPerWeek: Number(value) }) },
+      }),
+      TextField(h, {
+        key: "startsOn",
+        label: "Start on",
+        value: model.startsOn,
+        onUpdate: (startsOn) => SetupMessage.UpdatedStartsOn({ startsOn }),
+        input: (input) => input.attr("type", "date").attr("required", ""),
+      }),
       Button(h, { props: { type: "submit", disabled: model.busy } }).class("primary").children(model.busy ? "Starting…" : "Start plan"),
       model.error !== null && h.p.attr("role", "alert").children(model.error),
-    )
+    ),
+    })
   },
 })

@@ -22,9 +22,10 @@ import {
 import * as Schema from "effect/Schema"
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { AlertDialog, Button, Dialog } from "effect/ui/kit"
+import { AlertDialog, Button, Dialog, Field, Input } from "effect/ui/kit"
 import { ClimbingUI } from "./Climbing.ts"
 import { describeFailure, phaseClass, phaseIcon, shortDay } from "./format.ts"
+import { AppSelect, itemsOf } from "./kit.ts"
 import { timeline } from "./Timeline.ts"
 
 type Weeks = PhaseWeeks
@@ -189,28 +190,20 @@ const phaseCounts = (h: H, weeks: Weeks) =>
     ...PHASES.map((phase) => h.span.key(phase).class(phaseClass(phase)).attr("title", phase).children(phaseIcon(h, phase), String(weeks[KEYS[phase]]))),
   )
 
-/** A property row whose value opens the native picker of the control laid over it. */
-const selectRow = <A extends string | number>(
+/** A property row whose value opens a kit Select. */
+const selectRow = (
   h: H,
   label: string,
-  shown: string,
-  value: A,
-  options: ReadonlyArray<A>,
+  value: string,
+  options: ReadonlyArray<string | number>,
   pick: (value: string) => PlanMessage,
   disabled: boolean,
 ) =>
-  h.label.class("prop").children(
-    h.span.class("prop-label").children(label),
-    h.span.class("prop-value").attr("aria-hidden", "true").children(shown),
-    h.span.class("chevron").attr("aria-hidden", "true"),
-    h.select
-      .class("overlay")
-      .attr("aria-label", label)
-      .attr("disabled", disabled ? "" : undefined)
-      .value(String(value))
-      .on("change", ({ value }) => pick(value))
-      .children(...options.map((o) => h.option.key(String(o)).attr("value", String(o)).children(String(o)))),
-  )
+  AppSelect(h, {
+    key: label,
+    props: { label, value, items: itemsOf(options), disabled, variant: "prop" },
+    onEmit: { Picked: ({ value }) => pick(value) },
+  })
 
 type PlanProps = { readonly climberId: ClimberId; readonly plan: PlanState }
 
@@ -577,23 +570,25 @@ export const Plan = Html.component({
         timeline(h, phasesFor(settings), done, "Weeks"),
       ),
       h.section.class("card props").attr("aria-label", "Plan settings").children(
-        h.label.class("prop").children(
-          h.span.class("prop-label").children("Start date"),
-          h.input
-            .class("prop-date")
-            .attr("type", "date")
-            .attr("required", "")
-            .value(isoOf(cycle.startsOn))
-            .on("change", ({ value }) => PlanMessage.ChangedStart({ startsOn: value })),
-        ),
-        selectRow(h, "Type", settings._tag, settings._tag, PLAN_TYPES, (v) => PlanMessage.PickedType({ type: v as PlanType }), model.busy),
-        selectRow(h, "Baseline", settings.baselineGrade, settings.baselineGrade, GRADES, (v) => PlanMessage.SelectedBaseline({ grade: v as Grade }), model.busy),
-        selectRow(h, "Sessions / week", String(settings.sessionsPerWeek), settings.sessionsPerWeek, [1, 2, 3, 4, 5], (v) => PlanMessage.SelectedSessions({ sessionsPerWeek: Number(v) }), model.busy),
+        Field(h, {
+          key: "start",
+          view: (field) =>
+            field.root(h.div.class("prop")).children(
+              field.label(h.label.class("prop-label")).children("Start date"),
+              Input(h, { element: field.control(h.input.class("prop-date")), props: { value: isoOf(cycle.startsOn) } })
+                .attr("type", "date")
+                .attr("required", "")
+                .on("change", ({ value }) => PlanMessage.ChangedStart({ startsOn: value })),
+            ),
+        }),
+        selectRow(h, "Type", settings._tag, PLAN_TYPES, (v) => PlanMessage.PickedType({ type: v as PlanType }), model.busy),
+        selectRow(h, "Baseline", settings.baselineGrade, GRADES, (v) => PlanMessage.SelectedBaseline({ grade: v as Grade }), model.busy),
+        selectRow(h, "Sessions / week", String(settings.sessionsPerWeek), [1, 2, 3, 4, 5], (v) => PlanMessage.SelectedSessions({ sessionsPerWeek: Number(v) }), model.busy),
         ...(settings._tag === "Undulating"
           ? [
               // Once a week of the block is done, its focus is set: the next cycle's is still open.
-              selectRow(h, "Focus", settings.focus, settings.focus, FOCUSES, (v) => PlanMessage.SelectedFocus({ focus: v as Focus }), model.busy || done >= 1),
-              selectRow(h, "Next focus", plan.next._tag === "Undulating" ? plan.next.focus : "", plan.next._tag === "Undulating" ? plan.next.focus : "", FOCUSES, (v) => PlanMessage.SelectedNextFocus({ focus: v as Focus }), model.busy),
+              selectRow(h, "Focus", settings.focus, FOCUSES, (v) => PlanMessage.SelectedFocus({ focus: v as Focus }), model.busy || done >= 1),
+              selectRow(h, "Next focus", plan.next._tag === "Undulating" ? plan.next.focus : "", FOCUSES, (v) => PlanMessage.SelectedNextFocus({ focus: v as Focus }), model.busy),
               blockSheet,
             ]
           : [phasesSheet]),

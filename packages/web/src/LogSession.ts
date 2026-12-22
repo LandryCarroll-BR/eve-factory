@@ -9,9 +9,10 @@ import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import { Command, Subscription, UiSchema, View } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Button, Dialog, makeToggleGroup } from "effect/ui/kit"
+import { Button, Dialog, Form, makeToggleGroup, Progress } from "effect/ui/kit"
 import { ClimbingUI } from "./Climbing.ts"
 import { describeFailure, phaseBadge, phaseClass, workoutTitle } from "./format.ts"
+import { AppSelect, Disclosure, itemsOf, TextAreaField } from "./kit.ts"
 import {
   bandGrades,
   clock,
@@ -49,6 +50,8 @@ export const LogSessionMessage = UiSchema.TaggedEnum({
   SelectedRpe: { rpe: Schema.Int },
   UpdatedNotes: { notes: Schema.String },
   ClickedSaveFinish: {},
+  ToggledHow: { open: Schema.Boolean },
+  ToggledDrawer: { open: Schema.Boolean },
   SucceededFinish: {},
   FailedCommand: { reason: Schema.String },
   // Guided workouts
@@ -109,6 +112,10 @@ export const LogSessionModel = Schema.Struct({
   rested: Schema.Boolean,
   /** What the last log did, until the next action. */
   status: Schema.NullOr(Schema.String),
+  /** The guided workout's how-to is open. */
+  howOpen: Schema.Boolean,
+  /** A guided session's list of logged problems is open. */
+  drawerOpen: Schema.Boolean,
 })
 export type LogSessionModel = typeof LogSessionModel.Type
 
@@ -413,14 +420,22 @@ const actionBar = (h: H, go: Go) =>
       .class("primary sent").children("Sent"),
   )
 
-/** Progress as segments, like the plan's phase bar. */
+/**
+ * Progress as segments, like the plan's phase bar: a kit `Progress`, so a
+ * screen reader hears how far along the step is.
+ */
 const progressBar = (h: H, s: Step) =>
   h.div.class("progress").children(
     h.h3.class("progress-label").children(s.label),
     s.segments.length > 0 &&
-      h.div.class("segments").attr("aria-hidden", "true").children(
-        ...s.segments.map((fill, i) => h.span.key(String(i)).class("segment").style({ "--fill": `${Math.round(fill * 100)}%` })),
-      ),
+      Progress(h, {
+        props: { value: s.segments.reduce((sum, fill) => sum + fill, 0), max: s.segments.length },
+        view: (progress) =>
+          // A progress bar's children are presentational, so the heading stays outside it.
+          progress.root(h.div.class("segments").attr("aria-label", s.label)).children(
+            ...s.segments.map((fill, i) => h.span.key(String(i)).class("segment").style({ "--fill": `${Math.round(fill * 100)}%` })),
+          ),
+      }),
   )
 
 /** The circuits so far, before the one under way, each marked once it is done. */
@@ -458,14 +473,21 @@ const guidedCard = (
       : countStep(h, model, sessionId, circuit, workout, guide, problems)
   const resting = model.restLeft > 0
   return h.section.class("card guided", phaseClass(phase)).attr("aria-label", "Workout").children(
-    h.details.class("how").children(
-      h.summary.children(
-        h.h2(workoutTitle(workout.type)),
-        h.span.class("band-label").attr("title", "Planned grades").children(band(workout)),
-        phaseBadge(h, phase),
-        h.span.class("how-icon").attr("aria-label", "How to do it").children("i"),
-      ),
-      h.p.class("cue").children(guide.cue),
+    h.div.class("how-head").children(
+      h.h2(workoutTitle(workout.type)),
+      Disclosure(h, {
+        key: "how",
+        open: model.howOpen,
+        onToggle: (open) => LogSessionMessage.ToggledHow({ open }),
+        className: "how",
+        summary: [
+          h.span.class("band-label").attr("title", "Planned grades").children(band(workout)),
+          phaseBadge(h, phase),
+          h.span.class("how-icon").attr("aria-hidden", "true").children("i"),
+          h.span.class("sr-only").children("How to do it"),
+        ],
+        panel: [h.p.class("cue").children(guide.cue)],
+      }),
     ),
     targets.length > 1 && earlierCircuits(h, sessionId, targets, problems),
     progressBar(h, s),
@@ -636,6 +658,8 @@ export const LogSession = Html.component({
       restTotal: 0,
       rested: false,
       status: null,
+      howOpen: false,
+      drawerOpen: false,
     }
   },
   // A menu action opening a sheet is the next action: the last status goes.
@@ -697,6 +721,8 @@ export const LogSession = Html.component({
     OpenedSheet: ($) => $.evolve({ status: null, error: null }),
     SelectedRpe: ($, { rpe }) => $.evolve({ rpe }),
     UpdatedNotes: ($, { notes }) => $.evolve({ notes }),
+    ToggledHow: ($, { open }) => $.evolve({ howOpen: open }),
+    ToggledDrawer: ($, { open }) => $.evolve({ drawerOpen: open }),
     ClickedSaveFinish: ($) =>
       $.evolve({ error: null }).run(
         ClimbingUI.FinishClimbSession.make({
@@ -776,12 +802,19 @@ export const LogSession = Html.component({
             ),
             list,
           )
-        : h.details.class("card drawer").children(
-            h.summary.children(
-              h.h2("This session"),
-              h.span.class("muted").children(`${plural(problems.length, "problem")} · ${sends} sent`),
-            ),
-            list,
+        : h.div.class("card drawer").children(
+            Disclosure(h, {
+              key: "drawer",
+              open: model.drawerOpen,
+              onToggle: (open) => LogSessionMessage.ToggledDrawer({ open }),
+              className: "drawer-disclosure",
+              heading: true,
+              summary: [
+                h.span.class("drawer-title").children("This session"),
+                h.span.class("muted").children(`${plural(problems.length, "problem")} · ${sends} sent`),
+              ],
+              panel: [list],
+            }),
           ),
       planned !== null &&
         sheet(h, "other", h.props.sheet, LogSessionMessage.RequestedCloseSheet(), "Another problem", "Cancel", (cancel) => logFields(h, model, cancel)),
@@ -792,31 +825,29 @@ export const LogSession = Html.component({
           h.div.class("row actions").children(cancel),
         ]),
       sheet(h, "finish", h.props.finishing, LogSessionMessage.RequestedCloseFinish(), "Finish session", "Keep climbing", (cancel) => [
-        h.form.class("stack").on("submit", LogSessionMessage.ClickedSaveFinish()).children(
-          h.label.children(
-            "How hard was it? (RPE 1-10)",
-            h.select
-              .value(String(model.rpe))
-              .on("change", ({ value }) => LogSessionMessage.SelectedRpe({ rpe: Number(value) }))
-              .children(
-                ...Array.from({ length: 10 }, (_, i) =>
-                  h.option.key(String(i + 1)).attr("value", String(i + 1)).children(String(i + 1)),
-                ),
-              ),
-          ),
-          h.label.children(
-            "Notes",
-            h.textarea
-              .attr("rows", "3")
-              .value(model.notes)
-              .on("input", ({ value }) => LogSessionMessage.UpdatedNotes({ notes: value })),
-          ),
+        Form(h, {
+          key: "finish",
+          onEmit: { Submitted: () => LogSessionMessage.ClickedSaveFinish() },
+          view: (form) =>
+        form.root(h.form.class("stack")).children(
+          AppSelect(h, {
+            key: "rpe",
+            props: { label: "How hard was it? (RPE 1-10)", value: String(model.rpe), items: itemsOf(Array.from({ length: 10 }, (_, i) => i + 1)), variant: "field" },
+            onEmit: { Picked: ({ value }) => LogSessionMessage.SelectedRpe({ rpe: Number(value) }) },
+          }),
+          TextAreaField(h, {
+            key: "notes",
+            label: "Notes",
+            value: model.notes,
+            onUpdate: (notes) => LogSessionMessage.UpdatedNotes({ notes }),
+          }),
           h.props.finishing && model.error !== null && h.p.attr("role", "alert").children(model.error),
           h.div.class("row actions").children(
             cancel,
             Button(h, { props: { type: "submit" } }).class("primary").children("Save session"),
           ),
         ),
+        }),
       ]),
     )
   },
