@@ -19,6 +19,7 @@ import * as Redacted from "effect/Redacted"
 import { Auth } from "../src/Auth.ts"
 import { FactoryIntake, type FactoryIntakeConfig, feedbackRoute } from "../src/Feedback.ts"
 import { AgentToken, SignedInLive } from "../src/Session.ts"
+import { VideoStore, VideoStoreMemory, videosRoute } from "../src/Videos.ts"
 
 export const AGENT_TOKEN = "an-agent-token-an-agent-token-an-agent-token"
 
@@ -49,8 +50,9 @@ const noFeedback: FeedbackSetup = {
 
 /**
  * The Climbing Worker's routes on a real HTTP server, as it routes them:
- * Better Auth under `/api/auth`, feedback at `/api/feedback`, and the
- * ClimberApi under `/api`, on the in-memory model. Its HttpClient reaches
+ * Better Auth under `/api/auth`, feedback at `/api/feedback`, videos under
+ * `/api/videos` (in memory), and the ClimberApi under `/api`, on the in-memory
+ * model. Its HttpClient reaches
  * the server.
  */
 export const served = (feedback: FeedbackSetup = noFeedback) =>
@@ -58,6 +60,7 @@ export const served = (feedback: FeedbackSetup = noFeedback) =>
     Effect.gen(function* () {
       const auth = yield* Auth
       const api = yield* ClimberApi
+      const videos = yield* VideoStore
       const factory = FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, feedback.fetch)))
       return HttpServer.serve()(
         Effect.gen(function* () {
@@ -71,6 +74,9 @@ export const served = (feedback: FeedbackSetup = noFeedback) =>
               Effect.provide(factory),
             )
           }
+          if (path === "/api/videos" || path.startsWith("/api/videos/")) {
+            return yield* videosRoute.pipe(Effect.provideService(Auth, auth), Effect.provideService(VideoStore, videos))
+          }
           return yield* api.fetch
         }).pipe(Effect.provide(RuntimeContext.phantom)),
       )
@@ -83,6 +89,7 @@ export const served = (feedback: FeedbackSetup = noFeedback) =>
         Layer.provideMerge(Climbing.layer(ClimbingHandlers).pipe(Layer.provide(Domain.InMemory))),
       ),
     ),
+    Layer.provideMerge(VideoStoreMemory),
     Layer.provideMerge(NodeHttpServer.layerTest),
   )
 

@@ -14,10 +14,12 @@ import { ClimbingMcp } from "./ClimbingMcp.ts"
 import { AuthDb } from "./Database.ts"
 import { FactoryIntake, FactoryIntakeLive, feedbackRoute } from "./Feedback.ts"
 import { AgentTokenLive, SignedInLive } from "./Session.ts"
+import { R2VideoStore, VideoStore, videosRoute } from "./Videos.ts"
 
 /**
  * Everything the Worker serves: the SignedIn middleware, Better Auth on the
- * stage's D1 database, and the Climbing model hosted on Durable Objects. Swap
+ * stage's D1 database, and the Climbing model hosted on Durable Objects. Climb
+ * videos live in the stage's R2 bucket (Videos.ts). Swap
  * `DomainCloudflare.layerDurableObjects()` for `Domain.InMemory` and nothing
  * else changes.
  */
@@ -35,6 +37,7 @@ export default class ClimbingWorker extends Cloudflare.Worker<ClimbingWorker>()(
     const api = yield* ClimberApi
     const auth = yield* Auth
     const intake = yield* FactoryIntake
+    const videos = yield* R2VideoStore
     // The Api's reads over MCP, for the software factory (ClimbingMcp.ts).
     const mcp = yield* HttpRouter.toHttpEffect(ClimbingMcp).pipe(Effect.orDie)
     return {
@@ -53,10 +56,14 @@ export default class ClimbingWorker extends Cloudflare.Worker<ClimbingWorker>()(
             Effect.provide(FetchHttpClient.layer),
           )
         }
+        // Climb videos, stored in R2 (Videos.ts).
+        if (path === "/api/videos" || path.startsWith("/api/videos/")) {
+          return yield* videosRoute.pipe(Effect.provideService(Auth, auth), Effect.provideService(VideoStore, videos))
+        }
         if (path.startsWith("/api")) return yield* api.fetch
         if (path === "/mcp") return yield* mcp
         return HttpServerResponse.text("Not Found", { status: 404 })
       }),
     }
-  }).pipe(Effect.provide(ClimbingLive)),
+  }).pipe(Effect.provide(Layer.merge(ClimbingLive, Cloudflare.R2.ReadWriteBucketBinding))),
 ) {}

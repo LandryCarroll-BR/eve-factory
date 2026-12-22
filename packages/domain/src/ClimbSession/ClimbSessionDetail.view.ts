@@ -10,12 +10,13 @@ import { Circuit } from "./Circuit.ts"
 import { ClimbSession } from "./ClimbSession.aggregate.ts"
 import { PlannedWorkout } from "./PlannedWorkout.ts"
 import { Problem, summarize } from "./Problem.ts"
+import { Video } from "./Video.ts"
 
-/** One session as its climber sees it: the problems logged so far, and how it ended. */
+/** One session as its climber sees it: the problems logged so far, their videos, and how it ended. */
 export class ClimbSessionDetail extends Domain.View(
   "ClimbSessionDetail",
   {
-    version: 2,
+    version: 3,
     from: [ClimbSession],
     key: ClimbSession,
     middleware: [SignedIn],
@@ -30,6 +31,8 @@ export class ClimbSessionDetail extends Domain.View(
       problems: Schema.Array(Problem),
       /** Circuits added after the planned workout, numbered from 1 in this order. */
       circuits: Schema.Array(Circuit),
+      /** Videos of the session (no `problemId`) or of one of its problems, oldest first. */
+      videos: Schema.Array(Video),
       rpe: Schema.NullOr(Schema.Int),
       notes: Schema.NullOr(Schema.String),
     }),
@@ -41,6 +44,7 @@ export class ClimbSessionDetail extends Domain.View(
       finishedAt: null,
       problems: [],
       circuits: [],
+      videos: [],
       rpe: null,
       notes: null,
     },
@@ -60,6 +64,7 @@ export class ClimbSessionDetail extends Domain.View(
         finishedAt: null,
         problems: [],
         circuits: [],
+        videos: [],
         rpe: null,
         notes: null,
       }),
@@ -73,7 +78,15 @@ export class ClimbSessionDetail extends Domain.View(
       ProblemRemoved: (v, e) => ({
         ...v,
         problems: v.problems.filter((p) => p.problemId !== e.problemId),
+        videos: v.videos.filter((video) => video.problemId !== e.problemId),
       }),
+      VideoAttached: (v, e) => ({
+        ...v,
+        videos: v.videos.some((video) => video.videoId === e.video.videoId)
+          ? v.videos.map((video) => (video.videoId === e.video.videoId ? e.video : video))
+          : [...v.videos, e.video],
+      }),
+      VideoRemoved: (v, e) => ({ ...v, videos: v.videos.filter((video) => video.videoId !== e.videoId) }),
       ClimbSessionFinished: (v, e, { at }) => ({
         ...v,
         status: "Finished" as const,
@@ -84,7 +97,7 @@ export class ClimbSessionDetail extends Domain.View(
     },
     computed: { summary: (v) => summarize(v.problems) },
   },
-  { description: "One bouldering session: its problems, totals, RPE and notes. Watch it to follow logging live." },
+  { description: "One bouldering session: its problems, videos, totals, RPE and notes. Watch it to follow logging live." },
 ) {}
 
 /** Only the session's climber (or an agent) may read it. */
