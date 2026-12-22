@@ -14,7 +14,7 @@ import { AlertDialog, Button, Menu } from "effect/ui/kit"
 import { AuthClient } from "./auth.ts"
 import { ClimbingUI } from "./Climbing.ts"
 import { Feedback } from "./Feedback.ts"
-import { describeFailure, phaseClass, shortDate, shortDay, workoutTitle } from "./format.ts"
+import { describeFailure, phaseBadge, shortDate, shortDay, workoutTitle } from "./format.ts"
 import { LogSession, type PlannedSession } from "./LogSession.ts"
 import { Plan } from "./Plan.ts"
 import { Recap, slotsOf } from "./Recap.ts"
@@ -261,7 +261,7 @@ const weekCard = (h: H, dashboard: Dashboard, cycle: Cycle, week: Week) => {
     h.div.class("banner stack").children(
       h.div.class("row").children(
         h.h2(`Week ${week.week} of ${cycle.weeks.length}`),
-        h.span.class(`badge ${phaseClass(week.phase)}`).children(week.phase),
+        phaseBadge(h, week.phase),
       ),
       h.p.class("muted").children(PHASE_BLURB[week.phase]),
     ),

@@ -11,7 +11,7 @@ import { Command, Subscription, UiSchema, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Button, Dialog, makeToggleGroup } from "effect/ui/kit"
 import { ClimbingUI } from "./Climbing.ts"
-import { describeFailure, phaseClass, workoutTitle } from "./format.ts"
+import { describeFailure, phaseBadge, phaseClass, workoutTitle } from "./format.ts"
 import {
   bandGrades,
   clock,
@@ -462,6 +462,7 @@ const guidedCard = (
       h.summary.children(
         h.h2(workoutTitle(workout.type)),
         h.span.class("band-label").attr("title", "Planned grades").children(band(workout)),
+        phaseBadge(h, phase),
         h.span.class("how-icon").attr("aria-label", "How to do it").children("i"),
       ),
       h.p.class("cue").children(guide.cue),

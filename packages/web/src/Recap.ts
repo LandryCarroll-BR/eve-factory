@@ -23,7 +23,7 @@ import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Button } from "effect/ui/kit"
 import { ClimbingUI } from "./Climbing.ts"
-import { localToday, phaseClass, shortDate, shortDay, workoutTitle } from "./format.ts"
+import { localToday, phaseBadge, phaseClass, shortDate, shortDay, workoutTitle } from "./format.ts"
 import { GUIDES, guidedProblems, roundsProgress } from "./Guide.ts"
 import { timeline } from "./Timeline.ts"
 
@@ -274,7 +274,7 @@ const hero = (h: H, session: Finished, impact: PlanImpact, best: Grade | null) =
       h.p.class("kicker").children("Session complete"),
       h.h2(title),
       h.div.class("row").children(
-        phase !== undefined && h.span.class(`badge ${phaseClass(phase)}`).children(phase),
+        phase !== undefined && phaseBadge(h, phase),
         h.span.class("muted").children(`${date} · ${duration(session.startedAt, session.finishedAt)} · RPE ${session.rpe}`),
       ),
       best !== null && h.p.class("best-ribbon").children(`New hardest send · ${best}`),
@@ -364,7 +364,7 @@ const planCard = (h: H, impact: PlanImpact) => {
           h.span.class("eyebrow").children(`Cycle ${cycle.number}`),
           h.h2(`Week ${week.week} of ${cycle.weeks.length}`),
         ),
-        h.span.class(`badge ${phaseClass(week.phase)}`).children(week.phase),
+        phaseBadge(h, week.phase),
       ),
       h.div.class("week-meter").attr("aria-hidden", "true").children(
         h.span.style({ width: `${total === 0 ? 0 : (doneCount / total) * 100}%` }),

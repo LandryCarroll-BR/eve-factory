@@ -24,7 +24,7 @@ import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { AlertDialog, Button, Dialog } from "effect/ui/kit"
 import { ClimbingUI } from "./Climbing.ts"
-import { describeFailure, phaseClass, shortDay } from "./format.ts"
+import { describeFailure, phaseClass, phaseIcon, shortDay } from "./format.ts"
 import { timeline } from "./Timeline.ts"
 
 type Weeks = PhaseWeeks
@@ -187,7 +187,7 @@ type H = Html.H<PlanMessage>
 /** The phase lengths, each tinted with its phase. */
 const phaseCounts = (h: H, weeks: Weeks) =>
   h.span.class("counts").children(
-    ...PHASES.map((phase) => h.span.key(phase).class(phaseClass(phase)).attr("title", phase).children(String(weeks[KEYS[phase]]))),
+    ...PHASES.map((phase) => h.span.key(phase).class(phaseClass(phase)).attr("title", phase).children(phaseIcon(h, phase), String(weeks[KEYS[phase]]))),
   )
 
 /** A property row whose value opens the native picker of the control laid over it. */
@@ -422,7 +422,7 @@ export const Plan = Html.component({
                   ...limits.map((limit) => {
                     const weeks = model.draft[limit.key]
                     return h.div.key(limit.key).class("stepper phase-step", phaseClass(limit.phase)).children(
-                      h.span.class("dot").attr("aria-hidden", "true"),
+                      phaseIcon(h, limit.phase),
                       h.span.class("phase-name").children(
                         h.strong(limit.phase),
                         limit.finished && h.span.class("muted").children("Done"),
@@ -473,8 +473,8 @@ export const Plan = Html.component({
             h.span.class("prop-label").children("Block"),
             h.span.class("prop-value").children(
               h.span.class("counts").children(
-                h.span.key("block").class(phaseClass(focus)).attr("title", `${focus} block`).children(String(savedBlock.blockWeeks)),
-                h.span.key("deload").class("phase-deload").attr("title", "Deload").children(String(savedBlock.deloadWeeks)),
+                h.span.key("block").class(phaseClass(focus)).attr("title", `${focus} block`).children(phaseIcon(h, focus), String(savedBlock.blockWeeks)),
+                h.span.key("deload").class("phase-deload").attr("title", "Deload").children(phaseIcon(h, "Deload"), String(savedBlock.deloadWeeks)),
               ),
               h.span.class("muted").children(` ${total} wk`),
             ),
@@ -495,7 +495,7 @@ export const Plan = Html.component({
                     const weeks = model.blockDraft[limit.key]
                     const phase: Phase = limit.key === "blockWeeks" ? focus : "Deload"
                     return h.div.key(limit.key).class("stepper phase-step", phaseClass(phase)).children(
-                      h.span.class("dot").attr("aria-hidden", "true"),
+                      phaseIcon(h, phase),
                       h.span.class("phase-name").children(
                         h.strong(limit.key === "blockWeeks" ? `${focus} block` : "Deload"),
                         limit.finished && h.span.class("muted").children("Done"),
