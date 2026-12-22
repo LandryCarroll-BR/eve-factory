@@ -3,6 +3,8 @@ import { attemptsProblem, Outcome, Problem, ProblemId, Style } from "@climb/doma
 import { GRADES, Grade, gradeIndex, offset } from "@climb/domain/Grade"
 import type { Circuit } from "@climb/domain/ClimbSession/Circuit"
 import { circuitBand, Phase, WORKOUTS, Workout, WorkoutType } from "@climb/domain/Training/Periodization"
+import type { Video } from "@climb/domain/ClimbSession/Video"
+import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as AsyncResult from "effect/reactivity/AsyncResult"
 import * as Schema from "effect/Schema"
@@ -10,6 +12,7 @@ import * as Stream from "effect/Stream"
 import { Command, Subscription, UiSchema, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Button, Dialog, Form, makeToggleGroup, Progress } from "effect/ui/kit"
+import { Clips, deleteVideoFiles } from "./Clips.ts"
 import { ClimbingUI } from "./Climbing.ts"
 import { describeFailure, phaseBadge, phaseClass, workoutTitle } from "./format.ts"
 import { AppSelect, Disclosure, itemsOf, TextAreaField } from "./kit.ts"
@@ -41,8 +44,10 @@ export const LogSessionMessage = UiSchema.TaggedEnum({
   SelectedStyles: { styles: Schema.Array(Style) },
   ClickedLogProblem: {},
   SucceededLogProblem: { grade: Grade, outcome: Outcome },
-  SucceededRemoveProblem: {},
-  ClickedRemoveProblem: { problemId: ProblemId },
+  /** The removed problem's videos went with it: their files are deleted next. */
+  SucceededRemoveProblem: { videoIds: Schema.Array(Schema.String) },
+  ClickedRemoveProblem: { problemId: ProblemId, videoIds: Schema.Array(Schema.String) },
+  DeletedVideoFiles: {},
   ClickedFinish: {},
   RequestedCloseSheet: {},
   RequestedCloseFinish: {},
@@ -125,8 +130,16 @@ const fitAttempts = (outcome: Outcome, attempts: number): number =>
 
 const OUTCOME_LABELS: Record<Outcome, string> = { Flash: "Flash", Send: "Sent", Project: "Project" }
 
-const problemRow = (h: Html.H<LogSessionMessage>, problem: Problem) =>
-  h.li.key(problem.problemId).children(
+/** Delete a removed problem's video files. */
+const DeleteProblemVideos = Command.make(
+  "climb/DeleteProblemVideos",
+  { args: { sessionId: Schema.String, videoIds: Schema.Array(Schema.String) } },
+  ({ sessionId, videoIds }) => deleteVideoFiles(sessionId, videoIds).pipe(Effect.as(LogSessionMessage.DeletedVideoFiles())),
+)
+
+const problemRow = (h: Html.H<LogSessionMessage>, sessionId: ClimbSessionId, problem: Problem, videos: ReadonlyArray<Video>) => {
+  const label = `${problem.grade} ${OUTCOME_LABELS[problem.outcome].toLowerCase()}`
+  return h.li.key(problem.problemId).class("problem").children(
     h.div.class("row").children(
       h.span.class("grade").children(problem.grade),
       h.span.class(`outcome-${problem.outcome.toLowerCase()}`).children(OUTCOME_LABELS[problem.outcome]),
@@ -135,10 +148,21 @@ const problemRow = (h: Html.H<LogSessionMessage>, problem: Problem) =>
         problem.styles.length > 0 ? ` · ${problem.styles.join(", ")}` : "",
       ),
     ),
-    Button(h, { onPress: LogSessionMessage.ClickedRemoveProblem({ problemId: problem.problemId }) })
-      .class("link")
-      .attr("aria-label", `Remove ${problem.grade}`).children("✕"),
+    // Its ⋯ menu adds a video or removes the problem; its clips show below.
+    Clips(h, {
+      key: `clips:${problem.problemId}`,
+      props: { sessionId, problemId: problem.problemId, videos, label, removable: true },
+      onEmit: {
+        RequestedRemoveProblem: () =>
+          LogSessionMessage.ClickedRemoveProblem({ problemId: problem.problemId, videoIds: videos.map((v) => v.videoId) }),
+      },
+    }),
   )
+}
+
+/** The videos of one problem, or of the whole session when `problemId` is null. */
+export const videosOf = (videos: ReadonlyArray<Video>, problemId: ProblemId | null): ReadonlyArray<Video> =>
+  videos.filter((v) => (v.problemId ?? null) === problemId)
 
 type H = Html.H<LogSessionMessage>
 
@@ -708,13 +732,15 @@ export const LogSession = Html.component({
       })
       return $.props.sheet ? next.emit(LogSessionEvents.ClosedSheet()) : next
     },
-    ClickedRemoveProblem: ($, { problemId }) =>
+    ClickedRemoveProblem: ($, { problemId, videoIds }) =>
       $.evolve({ status: null }).run(
         ClimbingUI.RemoveProblem.make({ input: { sessionId: $.props.sessionId, problemId } }).pipe(
-          Command.match({ onSuccess: () => LogSessionMessage.SucceededRemoveProblem(), onFailure: failed }),
+          Command.match({ onSuccess: () => LogSessionMessage.SucceededRemoveProblem({ videoIds }), onFailure: failed }),
         ),
       ),
-    SucceededRemoveProblem: ($) => $.model,
+    SucceededRemoveProblem: ($, { videoIds }) =>
+      videoIds.length === 0 ? $.model : $.run(DeleteProblemVideos.make({ sessionId: $.props.sessionId, videoIds })),
+    DeletedVideoFiles: ($) => $.model,
     ClickedFinish: ($) => $.evolve({ status: null }).emit(LogSessionEvents.RequestedFinish()),
     RequestedCloseSheet: ($) => $.evolve({ error: null }).emit(LogSessionEvents.ClosedSheet()),
     RequestedCloseFinish: ($) => $.emit(LogSessionEvents.ClosedFinish()),
@@ -782,12 +808,13 @@ export const LogSession = Html.component({
     const detail = Option.flatMap(AsyncResult.value(h.queries.detail), (snapshot) => snapshot.state)
     const problems = Option.match(detail, { onNone: () => [], onSome: (d) => d.problems })
     const circuits = Option.match(detail, { onNone: () => [], onSome: (d) => d.circuits })
+    const videos = Option.match(detail, { onNone: () => [], onSome: (d) => d.videos })
     const sends = problems.filter((p) => p.outcome !== "Project").length
     const planned = h.props.planned
     const list = problems.length === 0
       ? h.p.class("muted").children("Nothing logged yet.")
       : h.ul.class("list").attr("aria-label", "Logged problems").children(
-          ...problems.toReversed().map((problem) => problemRow(h, problem)),
+          ...problems.toReversed().map((problem) => problemRow(h, h.props.sessionId, problem, videosOf(videos, problem.problemId))),
         )
     return h.div.class("stack").children(
       model.status !== null && h.p.class("status").attr("role", "status").children(model.status),

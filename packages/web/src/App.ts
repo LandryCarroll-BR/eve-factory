@@ -13,6 +13,7 @@ import { Command, Component, Route, Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { AlertDialog, Avatar, Button, Menu, NavigationLinks, Toaster, ToasterRelay, ToastProvider } from "effect/ui/kit"
 import { AuthClient } from "./auth.ts"
+import { deleteVideoFiles } from "./Clips.ts"
 import { ClimbingUI } from "./Climbing.ts"
 import { Feedback } from "./Feedback.ts"
 import { describeFailure, phaseBadge, shortDate, shortDay, workoutTitle } from "./format.ts"
@@ -121,6 +122,13 @@ export class ShowNotice extends Command.Service<ShowNotice>()("climb/ShowNotice"
 }
 
 const showNotice = (title: string, link?: string) => ShowNotice.make({ title, link })
+
+/** Delete a deleted session's video files, best effort. */
+const DeleteSessionVideos = Command.make(
+  "climb/DeleteSessionVideos",
+  { args: { sessionId: Schema.String } },
+  ({ sessionId }) => deleteVideoFiles(sessionId, null),
+)
 
 export const AppProps = Schema.Struct({
   route: AppRoute,
@@ -513,7 +521,7 @@ export const App = Html.component({
         session: active ? null : $.model.session,
         tab: exitLog ? "Today" : $.model.tab,
         error: null,
-      }).run(showNotice("Session deleted."))
+      }).run(showNotice("Session deleted.")).run(DeleteSessionVideos.make({ sessionId }).pipe(Command.asNoop))
       return exitLog ? next.run(navigate("Today")) : exitRecap ? next.run(navigate("Progress")) : next
     },
     ClickedStartSession: ($, { plannedWorkout }) => {

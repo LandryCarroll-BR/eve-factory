@@ -25,6 +25,10 @@
       "CircuitsAreOnlyAdded": {
         "kind": "transition",
         "source": "({ before, after }) =>\n      before._tag !== \"Active\" || after._tag !== \"Active\" || after.circuits.length >= before.circuits.length"
+      },
+      "AtMostThirtyVideos": {
+        "kind": "invariant",
+        "source": "(s) => (s._tag !== \"Active\" && s._tag !== \"Finished\") || s.videos.length <= MAX_VIDEOS"
       }
     },
     "TrainingPlan": {
@@ -81,6 +85,10 @@
       "ClimbSession.CircuitsAreOnlyAdded": {
         "kind": "transition",
         "source": "({ before, after }) =>\n      before._tag !== \"Active\" || after._tag !== \"Active\" || after.circuits.length >= before.circuits.length"
+      },
+      "ClimbSession.AtMostThirtyVideos": {
+        "kind": "invariant",
+        "source": "(s) => (s._tag !== \"Active\" && s._tag !== \"Finished\") || s.videos.length <= MAX_VIDEOS"
       }
     }
   }

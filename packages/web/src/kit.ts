@@ -143,7 +143,7 @@ export const TextAreaField = <M>(
  * A heading that shows and hides a panel: a kit `Collapsible`. `summary` is
  * drawn inside the trigger button, so keep it to phrasing content.
  */
-export const Disclosure = <M>(
+export const Disclosure = <M, R = never>(
   h: Html.H<M>,
   options: {
     readonly key: string
@@ -153,7 +153,7 @@ export const Disclosure = <M>(
     /** Wrap the trigger in an `<h2>`, so the panel's title is also a heading. */
     readonly heading?: boolean
     readonly summary: View.Children<M, never>
-    readonly panel: View.Children<M, never>
+    readonly panel: View.Children<M, R>
   },
 ) =>
   Collapsible(h, {

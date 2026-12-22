@@ -17,6 +17,11 @@ import { type Problem, ProblemId } from "../src/ClimbSession/Problem.ts"
 import { ProblemRemoved, RemoveProblem } from "../src/ClimbSession/RemoveProblem.command.ts"
 import { AlreadyStarted, ClimbSessionStarted, StartClimbSession } from "../src/ClimbSession/StartClimbSession.command.ts"
 import { UnknownCircuit } from "../src/ClimbSession/UnknownCircuit.rejection.ts"
+import { AttachVideo, VideoAttached } from "../src/ClimbSession/AttachVideo.command.ts"
+import { RemoveVideo, VideoRemoved } from "../src/ClimbSession/RemoveVideo.command.ts"
+import { TooManyVideos } from "../src/ClimbSession/TooManyVideos.rejection.ts"
+import { UnknownProblem } from "../src/ClimbSession/UnknownProblem.rejection.ts"
+import { MAX_VIDEOS, type Video, VideoId } from "../src/ClimbSession/Video.ts"
 import { CurrentActor } from "../src/CurrentActor.context.ts"
 import { NotYours } from "../src/NotYours.rejection.ts"
 import { AdjustNextCycle, NextCycleAdjusted } from "../src/Training/AdjustNextCycle.command.ts"
@@ -770,6 +775,105 @@ describe("ClimberDashboard", () => {
             { weekOf: "2027-01-11", sessions: 1, problems: 2, sends: 2, flashes: 2, hardestSend: "V3" },
           ]),
       ),
+    )
+  })
+})
+
+describe("ClimbSession videos", () => {
+  /** A video, with its keys in the schema's order. */
+  const video = (id: string, problemId?: ProblemId): Video => ({
+    videoId: VideoId.make(id),
+    ...(problemId === undefined ? {} : { problemId }),
+    seconds: 30,
+    bytes: 9_000_000,
+  })
+  const finished = new ClimbSessionFinished({
+    climberId: me, plannedWorkout: null, rpe: 6, notes: null,
+    summary: { problems: 1, attempts: 1, sends: 1, flashes: 1, hardestSend: "V4" },
+  })
+
+  it.effect("attaches videos to a problem or the whole session, and removes them", () =>
+    story(
+      as(climber("me")),
+      given(s1, started, new ProblemLogged({ problem: flash })),
+      when(new AttachVideo({ sessionId: s1.id, video: video("v-1", flash.problemId) })),
+      then(s1, new VideoAttached({ video: video("v-1", flash.problemId) })),
+      when(new AttachVideo({ sessionId: s1.id, video: video("v-2") })),
+      then(s1, new VideoAttached({ video: video("v-2") })),
+      view(ClimbSessionDetail, s1, { videos: [video("v-1", flash.problemId), video("v-2")] }),
+      when(new AttachVideo({ sessionId: s1.id, video: { ...video("v-2"), seconds: 12 } })),
+      then(s1, new VideoAttached({ video: { ...video("v-2"), seconds: 12 } })),
+      view(ClimbSessionDetail, s1, (d) => d.videos.length === 2 && d.videos[1]?.seconds === 12),
+      when(new RemoveVideo({ sessionId: s1.id, videoId: VideoId.make("v-2") })),
+      then(s1, new VideoRemoved({ videoId: VideoId.make("v-2") })),
+      when(new RemoveVideo({ sessionId: s1.id, videoId: VideoId.make("v-2") })),
+      then(s1),
+      view(ClimbSessionDetail, s1, { videos: [video("v-1", flash.problemId)] }),
+    ),
+  )
+
+  it.effect("refuses a video of a problem the session hasn't logged", () =>
+    story(
+      as(climber("me")),
+      when(new AttachVideo({ sessionId: s1.id, video: video("v-1") })),
+      rejected(new NotStarted()),
+      given(s1, started, new ProblemLogged({ problem: flash })),
+      when(new AttachVideo({ sessionId: s1.id, video: video("v-1", send.problemId) })),
+      rejected(new UnknownProblem({ problemId: send.problemId })),
+      as(climber("other")),
+      when(new AttachVideo({ sessionId: s1.id, video: video("v-1") })),
+      rejected(new NotYours()),
+      when(new RemoveVideo({ sessionId: s1.id, videoId: VideoId.make("v-1") })),
+      rejected(new NotYours()),
+    ),
+  )
+
+  it.effect("removing a problem takes its videos with it", () =>
+    story(
+      as(climber("me")),
+      given(
+        s1,
+        started,
+        new ProblemLogged({ problem: flash }),
+        new VideoAttached({ video: video("v-1", flash.problemId) }),
+        new VideoAttached({ video: video("v-2") }),
+      ),
+      when(new RemoveProblem({ sessionId: s1.id, problemId: flash.problemId })),
+      then(s1, new ProblemRemoved({ problemId: flash.problemId })),
+      view(ClimbSessionDetail, s1, { videos: [video("v-2")] }),
+      when(new AttachVideo({ sessionId: s1.id, video: video("v-3", flash.problemId) })),
+      rejected(new UnknownProblem({ problemId: flash.problemId })),
+    ),
+  )
+
+  it.effect("a finished session still takes videos of its problems", () =>
+    story(
+      as(climber("me")),
+      given(s1, started, new ProblemLogged({ problem: flash }), new VideoAttached({ video: video("v-1") })),
+      given(s1, finished),
+      when(new AttachVideo({ sessionId: s1.id, video: video("v-2", flash.problemId) })),
+      then(s1, new VideoAttached({ video: video("v-2", flash.problemId) })),
+      when(new AttachVideo({ sessionId: s1.id, video: video("v-3", send.problemId) })),
+      rejected(new UnknownProblem({ problemId: send.problemId })),
+      when(new RemoveVideo({ sessionId: s1.id, videoId: VideoId.make("v-1") })),
+      then(s1, new VideoRemoved({ videoId: VideoId.make("v-1") })),
+      view(ClimbSessionDetail, s1, { status: "Finished", videos: [video("v-2", flash.problemId)] }),
+      given(s1, new ClimbSessionDeleted({ climberId: me })),
+      view(ClimbSessionDetail, s1, { status: "Deleted", videos: [] }),
+      when(new AttachVideo({ sessionId: s1.id, video: video("v-4") })),
+      rejected(new NotStarted()),
+    ),
+  )
+
+  it.effect(`keeps at most ${MAX_VIDEOS} videos a session`, () => {
+    const full = Array.from({ length: MAX_VIDEOS }, (_, i) => new VideoAttached({ video: video(`v-${i}`) }))
+    return story(
+      as(climber("me")),
+      given(s1, started, ...full),
+      when(new AttachVideo({ sessionId: s1.id, video: video("one-more") })),
+      rejected(new TooManyVideos({ max: MAX_VIDEOS })),
+      when(new AttachVideo({ sessionId: s1.id, video: { ...video("v-0"), seconds: 5 } })),
+      then(s1, new VideoAttached({ video: { ...video("v-0"), seconds: 5 } })),
     )
   })
 })

@@ -182,6 +182,7 @@ button:enabled:active { filter: brightness(.93); }
 .Log { --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7v10M7 12h10'/%3E%3C/svg%3E"); }
 .Chevron { --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 6 6 6-6 6'/%3E%3C/svg%3E"); }
 .Play { --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='black' stroke='black' stroke-width='1.8' stroke-linejoin='round'%3E%3Cpath d='M8 5.5v13l10.5-6.5z'/%3E%3C/svg%3E"); }
+.Video { --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linejoin='round'%3E%3Crect x='2.5' y='6' width='13' height='12' rx='2.5'/%3E%3Cpath d='m15.5 10.5 6-3.5v10l-6-3.5z'/%3E%3C/svg%3E"); }
 
 /* Sign-in and training cycle */
 .signin { min-height: 100svh; display: grid; place-items: center; padding-block: 32px; }
@@ -746,3 +747,67 @@ button:enabled:active { filter: brightness(.93); }
 .toast-close::before { content: "×"; font-size: 1.2rem; line-height: 1; }
 @media (hover: hover) { .toast-close:enabled:hover { background: transparent; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
+
+/* Climb videos */
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+/* A problem row: its line, then its ⋯ in the corner, then its clips across the row. */
+.list li.problem { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 12px; }
+.clips--problem { display: contents; }
+.clip-menu { grid-column: 2; grid-row: 1; display: flex; margin-block: -8px; }
+.clip-menu .icon-btn { min-height: 40px; }
+.clips--problem > :not(.clip-menu) { grid-column: 1 / -1; }
+.clips--problem > .clip-strip { margin-top: 6px; }
+.clips--problem > .clip-progress, .clips--problem > .clip-error { margin-top: 8px; }
+.clips--session { display: flex; flex-direction: column; gap: 8px; }
+/* The padding gives focus rings room inside the scroll box; the negative margin keeps it aligned. */
+.clip-strip {
+  list-style: none; padding: 4px; margin: -4px;
+  display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: 4px;
+  -webkit-overflow-scrolling: touch; scrollbar-width: none;
+}
+.clip-strip > li { flex: none; scroll-snap-align: start; }
+.clip-strip--problem { --thumb: 64px; }
+.clip-strip--session { --thumb: 112px; width: 100%; min-width: 0; }
+/* A square of the clip's first frame, cropped to fill. */
+.clip-thumb {
+  position: relative; display: block; width: var(--thumb); height: var(--thumb); min-height: 0;
+  padding: 0; overflow: hidden; border-radius: 10px; border: 1px solid var(--line);
+  background: #111; box-shadow: none;
+}
+.clip-thumb video { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+/* The play mark in the corner, clear of the frame and the length. */
+.clip-play {
+  position: absolute; top: 6px; right: 6px; width: 18px; height: 18px;
+  color: white; filter: drop-shadow(0 1px 3px #0009);
+}
+.clip-strip--problem .clip-play { top: 4px; right: 4px; width: 14px; height: 14px; }
+.clip-length {
+  position: absolute; right: 4px; bottom: 4px; padding: 1px 5px; border-radius: 6px;
+  background: #000a; color: white; font-size: .72rem; font-weight: 600; line-height: 1.3;
+}
+/* The session strip's last tile fills the rest of the row, like a photo app's "add" button. */
+.clip-strip > li.clip-tile-slot { flex: 1 0 calc(var(--thumb) * 1.5); }
+.clip-strip > li.clip-tile-slot--square { flex: none; width: var(--thumb); }
+.clip-tile {
+  width: 100%; height: var(--thumb); border-radius: 10px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  background: var(--selected); text-align: center; padding: 8px;
+}
+.clip-add-tile { color: var(--ink); font-weight: 650; cursor: pointer; }
+.clip-add-tile .icon { width: 28px; height: 28px; }
+.clip-add-tile:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (hover: hover) { .clip-add-tile:hover { filter: brightness(.96); } }
+.clip-progress { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: .88rem; font-weight: 560; }
+.clip-progress .muted { font-weight: 400; }
+.clip-tile.clip-progress { gap: 2px; font-size: .85rem; }
+.clip-tile.clip-progress .muted { font-size: .75rem; }
+.clip-tile.clip-progress button { min-height: 28px; padding: 2px 8px; }
+/* The player: the clip as large as the screen allows, its actions below. */
+.player-backdrop { background: #000d; }
+.clip-player { width: min(100%, 560px); gap: 12px; }
+.clip-player video { display: block; width: 100%; max-height: calc(100svh - 140px); object-fit: contain; background: #000; border-radius: 12px; }
+.clip-player .actions { align-items: center; }
+.clip-player .actions .muted { margin-right: auto; color: #fffc; }

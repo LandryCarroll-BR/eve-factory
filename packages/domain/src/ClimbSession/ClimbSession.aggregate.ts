@@ -7,6 +7,7 @@ import { allows } from "../mayActFor.ts"
 import { NotYours } from "../NotYours.rejection.ts"
 import { AddCircuit, CircuitAdded } from "./AddCircuit.command.ts"
 import { AlreadyFinished } from "./AlreadyFinished.rejection.ts"
+import { AttachVideo, VideoAttached } from "./AttachVideo.command.ts"
 import { Circuit } from "./Circuit.ts"
 import { ClimbSessionId } from "./ClimbSession.id.ts"
 import { ClimbSessionDeleted, DeleteClimbSession } from "./DeleteClimbSession.command.ts"
@@ -15,10 +16,14 @@ import { InvalidAttempts, LogProblem, ProblemLogged } from "./LogProblem.command
 import { NotPlanned } from "./NotPlanned.rejection.ts"
 import { NotStarted } from "./NotStarted.rejection.ts"
 import { PlannedWorkout } from "./PlannedWorkout.ts"
-import { attemptsProblem, Problem, SessionSummary, summarize } from "./Problem.ts"
+import { attemptsProblem, Problem, ProblemId, SessionSummary, summarize } from "./Problem.ts"
 import { ProblemRemoved, RemoveProblem } from "./RemoveProblem.command.ts"
+import { RemoveVideo, VideoRemoved } from "./RemoveVideo.command.ts"
 import { AlreadyStarted, ClimbSessionStarted, StartClimbSession } from "./StartClimbSession.command.ts"
+import { TooManyVideos } from "./TooManyVideos.rejection.ts"
 import { UnknownCircuit } from "./UnknownCircuit.rejection.ts"
+import { UnknownProblem } from "./UnknownProblem.rejection.ts"
+import { MAX_VIDEOS, Video } from "./Video.ts"
 
 const Active = Schema.TaggedStruct("Active", {
   climberId: ClimberId,
@@ -26,12 +31,17 @@ const Active = Schema.TaggedStruct("Active", {
   problems: Schema.Array(Problem),
   /** Circuits added after the planned workout. State stored before circuits existed has none. */
   circuits: Schema.Array(Circuit).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  /** Videos of the session or its problems. State stored before videos existed has none. */
+  videos: Schema.Array(Video).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 })
 type Active = typeof Active.Type
 
 const Finished = Schema.TaggedStruct("Finished", {
   climberId: ClimberId,
   summary: SessionSummary,
+  /** The problems it ended with, so videos can still name one. Sessions finished before videos existed have none. */
+  problemIds: Schema.Array(ProblemId).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  videos: Schema.Array(Video).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 })
 
 const Deleted = Schema.TaggedStruct("Deleted", { climberId: ClimberId })
@@ -49,6 +59,11 @@ const activeFor = Effect.fn(function* (s: ClimbSessionState) {
   if (session._tag === "Finished") return yield* new AlreadyFinished()
   return session
 })
+
+const withVideo = (videos: ReadonlyArray<Video>, video: Video): ReadonlyArray<Video> =>
+  videos.some((v) => v.videoId === video.videoId)
+    ? videos.map((v) => (v.videoId === video.videoId ? video : v))
+    : [...videos, video]
 
 const withProblem = (problems: ReadonlyArray<Problem>, problem: Problem): ReadonlyArray<Problem> =>
   problems.some((p) => p.problemId === problem.problemId)
@@ -71,6 +86,7 @@ export class ClimbSession extends Domain.Aggregate("ClimbSession", {
     AttemptsFitOutcomes: (s) =>
       s._tag !== "Active" || s.problems.every((p) => attemptsProblem(p.outcome, p.attempts) === null),
     ProblemsBelongToACircuit: (s) => s._tag !== "Active" || s.problems.every((p) => inCircuit(p, s.circuits)),
+    AtMostThirtyVideos: (s) => (s._tag !== "Active" && s._tag !== "Finished") || s.videos.length <= MAX_VIDEOS,
   },
   transitions: {
     AFinishedSessionCanOnlyBeDeleted: ({ before, after }) =>
@@ -81,7 +97,16 @@ export class ClimbSession extends Domain.Aggregate("ClimbSession", {
     CircuitsAreOnlyAdded: ({ before, after }) =>
       before._tag !== "Active" || after._tag !== "Active" || after.circuits.length >= before.circuits.length,
   },
-  commands: [StartClimbSession, LogProblem, AddCircuit, RemoveProblem, FinishClimbSession, DeleteClimbSession],
+  commands: [
+    StartClimbSession,
+    LogProblem,
+    AddCircuit,
+    RemoveProblem,
+    FinishClimbSession,
+    DeleteClimbSession,
+    AttachVideo,
+    RemoveVideo,
+  ],
   keyOf: (command) => command.sessionId,
   decide: {
     StartClimbSession: Effect.fn(function* (s, cmd) {
@@ -128,6 +153,25 @@ export class ClimbSession extends Domain.Aggregate("ClimbSession", {
         }),
       ]
     }),
+
+    AttachVideo: Effect.fn(function* (s, cmd) {
+      const session = yield* sessionFor(s)
+      const { problemId } = cmd.video
+      if (problemId !== undefined) {
+        const known = session._tag === "Active"
+          ? session.problems.some((p) => p.problemId === problemId)
+          : session.problemIds.includes(problemId)
+        if (!known) return yield* new UnknownProblem({ problemId })
+      }
+      const replaces = session.videos.some((v) => v.videoId === cmd.video.videoId)
+      if (!replaces && session.videos.length >= MAX_VIDEOS) return yield* new TooManyVideos({ max: MAX_VIDEOS })
+      return [new VideoAttached({ video: cmd.video })]
+    }),
+
+    RemoveVideo: Effect.fn(function* (s, cmd) {
+      const session = yield* sessionFor(s)
+      return session.videos.some((v) => v.videoId === cmd.videoId) ? [new VideoRemoved({ videoId: cmd.videoId })] : []
+    }),
   },
   evolve: {
     ClimbSessionStarted: (_, e) => ({
@@ -136,6 +180,7 @@ export class ClimbSession extends Domain.Aggregate("ClimbSession", {
       plannedWorkout: e.plannedWorkout,
       problems: [],
       circuits: [],
+      videos: [],
     }),
     ClimbSessionDeleted: (s) =>
       s._tag === "NotStarted" ? s : { _tag: "Deleted" as const, climberId: s.climberId },
@@ -144,10 +189,28 @@ export class ClimbSession extends Domain.Aggregate("ClimbSession", {
     CircuitAdded: (s, e) => (s._tag === "Active" ? { ...s, circuits: [...s.circuits, e.circuit] } : s),
     ProblemRemoved: (s, e) =>
       s._tag === "Active"
-        ? { ...s, problems: s.problems.filter((p) => p.problemId !== e.problemId) }
+        ? {
+            ...s,
+            problems: s.problems.filter((p) => p.problemId !== e.problemId),
+            videos: s.videos.filter((v) => v.problemId !== e.problemId),
+          }
         : s,
     ClimbSessionFinished: (s, e) =>
-      s._tag === "Active" ? { _tag: "Finished" as const, climberId: s.climberId, summary: e.summary } : s,
+      s._tag === "Active"
+        ? {
+            _tag: "Finished" as const,
+            climberId: s.climberId,
+            summary: e.summary,
+            problemIds: s.problems.map((p) => p.problemId),
+            videos: s.videos,
+          }
+        : s,
+    VideoAttached: (s, e) =>
+      s._tag === "Active" || s._tag === "Finished" ? { ...s, videos: withVideo(s.videos, e.video) } : s,
+    VideoRemoved: (s, e) =>
+      s._tag === "Active" || s._tag === "Finished"
+        ? { ...s, videos: s.videos.filter((v) => v.videoId !== e.videoId) }
+        : s,
   },
   reply: {
     FinishClimbSession: (s) => ({ summary: s._tag === "Finished" ? s.summary : summarize([]) }),

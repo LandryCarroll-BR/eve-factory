@@ -3,6 +3,7 @@ import { ClimbSessionId } from "@climb/domain/ClimbSession/ClimbSession.id"
 import type { Circuit } from "@climb/domain/ClimbSession/Circuit"
 import type { PlannedWorkout } from "@climb/domain/ClimbSession/PlannedWorkout"
 import { type Problem, type SessionSummary, type Style, summarize } from "@climb/domain/ClimbSession/Problem"
+import type { Video } from "@climb/domain/ClimbSession/Video"
 import { type Grade, gradeIndex, hardest } from "@climb/domain/Grade"
 import {
   type Cycle,
@@ -22,6 +23,7 @@ import * as Schema from "effect/Schema"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Button, Meter } from "effect/ui/kit"
+import { Clips } from "./Clips.ts"
 import { ClimbingUI } from "./Climbing.ts"
 import { localToday, phaseBadge, phaseClass, shortDate, shortDay, workoutTitle } from "./format.ts"
 import { GUIDES, guidedProblems, roundsProgress } from "./Guide.ts"
@@ -224,6 +226,7 @@ interface Finished {
   readonly circuits: ReadonlyArray<Circuit>
   readonly rpe: number
   readonly notes: string | null
+  readonly videos: ReadonlyArray<Video>
 }
 
 const PHASE_NEXT: Record<Phase, string> = {
@@ -434,6 +437,38 @@ const notesCard = (h: H, session: Finished) => {
   )
 }
 
+const OUTCOME_WORDS = { Flash: "flash", Send: "sent", Project: "project" } as const
+
+/**
+ * The finished session's media, like a run's photos: a strip of the session's
+ * own clips that ends in an "Add video" tile. Below it, each problem in the
+ * order logged, with a ⋯ menu that adds a clip of it.
+ */
+const mediaCard = (h: H, sessionId: ClimbSessionId, session: Finished) => {
+  const of = (problemId: string | null) => session.videos.filter((v) => (v.problemId ?? null) === problemId)
+  return h.section.class("card stack").attr("aria-label", "Media").children(
+    h.h2("Media"),
+    Clips(h, { key: "clips:session", props: { sessionId, problemId: null, videos: of(null), label: "this session" } }),
+    session.problems.length > 0 &&
+      h.ul.class("list").attr("aria-label", "Problems").children(
+        ...session.problems.map((p, i) =>
+          h.li.key(p.problemId).class("problem").children(
+            h.div.class("row").children(
+              h.span.class("muted").children(`${i + 1}.`),
+              h.span.class("grade").children(p.grade),
+              h.span.class(`outcome-${p.outcome.toLowerCase()}`).children(OUTCOME_WORDS[p.outcome]),
+            ),
+            Clips(h, {
+              key: `clips:${p.problemId}`,
+              props: { sessionId, problemId: p.problemId, videos: of(p.problemId), label: `${p.grade} ${OUTCOME_WORDS[p.outcome]}` },
+              onEmit: { RequestedRemoveProblem: () => undefined },
+            }),
+          ),
+        ),
+      ),
+  )
+}
+
 /**
  * The end of a session, like the end of a run: what it was, the totals, the
  * grades by outcome, the planned workout, where it leaves the plan, and the
@@ -486,6 +521,7 @@ export const Recap = Html.component({
         return h.div.class("stack recap").children(
           hero(h, session, impact, best),
           statTiles(h, summary),
+          mediaCard(h, sessionId, session),
           pyramid(h, session.problems, workout),
           workout !== undefined && workoutCard(h, sessionId, session, workout),
           planCard(h, impact),
