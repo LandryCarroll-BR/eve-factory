@@ -44,7 +44,7 @@ const Main = Layer.unwrap(
     return BrowserHost.mount(
       App.pipe(Component.provide(ClimbingUI.layer)),
       Router.props(AppRoute).pipe(
-        Effect.map(({ route }) => ({ route, climberId, seed: crypto.randomUUID(), today: localToday(new Date()) })),
+        Effect.map(({ route }) => ({ route, climberId, name: user.name, seed: crypto.randomUUID(), today: localToday(new Date()) })),
       ),
       root,
     ).pipe(Layer.provide([Connection, BrowserRouter.layerHash(appRouterOptions)]))

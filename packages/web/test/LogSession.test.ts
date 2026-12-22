@@ -46,7 +46,7 @@ const mountApp = (today = "2027-01-05") => Effect.gen(function* () {
   const client = yield* ClimberApi.Client
   const play = yield* HtmlPlay.make(
     App.pipe(Component.provide(ClimbingUI.layer.pipe(Layer.provide(Layer.succeed(ClimberApi.Client, client))))),
-    Router.props(AppRoute).pipe(Effect.map(({ route }) => ({ route, climberId, seed: "test", today }))),
+    Router.props(AppRoute).pipe(Effect.map(({ route }) => ({ route, climberId, name: "Sam Climber", seed: "test", today }))),
   )
   const button = (name: string) => HtmlLocator.role("button", { name })
   const click = (name: string) => play.click(button(name))
@@ -55,11 +55,16 @@ const mountApp = (today = "2027-01-05") => Effect.gen(function* () {
     yield* click("More actions")
     yield* play.click(HtmlLocator.role("menuitem", { name }))
   })
+  /** Pick an item from the avatar's account menu. */
+  const account = (name: string) => Effect.gen(function* () {
+    yield* click("Account: Sam Climber")
+    yield* play.click(HtmlLocator.role("menuitem", { name }))
+  })
   const section = (name: string) => Effect.gen(function* () {
     yield* play.expect(HtmlLocator.role("heading", { name: name === "Log" ? "Session" : name })).toExist()
     yield* play.expect(button(name)).toHaveAttribute("aria-current", "page")
   })
-  return { play, click, menu, section }
+  return { play, click, menu, account, section }
 })
 
 // Memory history sees the path inside the browser's hash.
@@ -85,36 +90,57 @@ for (const [url, tab, content] of [
   })
 }
 
-it.live("restarts a stopped plan with today's date and the next cycle settings", () =>
+it.live("offers Setup, prefilled with the stopped plan's settings, to start again", () =>
   Effect.gen(function* () {
     const client = yield* ClimberApi.Client
     const today = dayAt(Date.now())
-    const next = { baselineGrade: "V6", sessionsPerWeek: 4, weeks: { capacity: 6, strength: 3, power: 4, deload: 2 } } as const
-    yield* client.StartTrainingPlan({ climberId, startsOn: today - 3, baselineGrade: "V4", sessionsPerWeek: 3 })
-    yield* client.AdjustNextCycle({ climberId, ...next })
+    const weeks = { capacity: 6, strength: 3, power: 4, deload: 2 } as const
+    yield* client.StartTrainingPlan({ climberId, startsOn: today - 3, baselineGrade: "V6", sessionsPerWeek: 4, weeks })
 
     const { play, click, section } = yield* mountApp(isoOf(today))
-    const restart = HtmlLocator.role("button", { name: "Restart plan" })
-    const stop = HtmlLocator.role("button", { name: "Stop plan…" })
+    const setup = HtmlLocator.role("form", { name: "Start a training plan" })
     yield* click("Plan")
     yield* section("Plan")
-    yield* play.expect(HtmlLocator.role("heading", { name: "Cycle 1" })).toExist()
-    yield* play.expect(restart).toHaveCount(0)
-    yield* click("Stop plan…")
-    yield* play.expect(HtmlLocator.role("alertdialog", { name: "Stop the plan?" })).toExist()
+    yield* play.expect(HtmlLocator.role("heading", { name: "Linear" })).toExist()
+    yield* play.expect(setup).toHaveCount(0)
+    const stopDialog = HtmlLocator.role("alertdialog", { name: "Stop the plan?" })
     yield* click("Stop plan")
-    yield* play.expect(stop).toHaveCount(0)
-    yield* play.expect(restart).toExist()
+    yield* play.expect(stopDialog).toExist()
+    yield* play.click(Locator.inside(stopDialog, HtmlLocator.role("button", { name: "Stop plan" })))
+    yield* play.expect(HtmlLocator.role("button", { name: "Stop plan" })).toHaveCount(0)
 
-    yield* click("Restart plan")
+    yield* play.expect(setup).toExist()
+    yield* play.expect(HtmlLocator.role("radio", { name: /Linear/ })).toBeChecked()
+    yield* play.expect(HtmlLocator.label("Hardest grade you send reliably", { exact: false })).toHaveValue("V6")
+    yield* play.expect(HtmlLocator.label("Gym sessions per week", { exact: false })).toHaveValue("4")
+    yield* play.expect(setup).toHaveText(/15-week cycle/)
+    yield* click("Today")
+    yield* play.expect(setup).toExist()
+
+    yield* click("Start plan")
+    yield* click("Plan")
     yield* section("Plan")
-    yield* play.expect(HtmlLocator.role("status")).toHaveText("Plan restarted.")
-    yield* play.expect(HtmlLocator.role("heading", { name: "Cycle 2" })).toExist()
-    yield* play.expect(HtmlLocator.role("main")).toHaveText(/Next cycle starts/)
-    yield* play.expect(stop).toExist()
-    yield* play.expect(restart).toHaveCount(0)
+    yield* play.expect(HtmlLocator.role("heading", { name: "Linear" })).toExist()
+    yield* play.expect(setup).toHaveCount(0)
     const dashboard = yield* client.ClimberDashboard.get(climberId)
-    expect(dashboard?.plan).toMatchObject({ status: "Active", current: { number: 2, startsOn: today, settings: next } })
+    expect(dashboard?.plan).toMatchObject({
+      status: "Active",
+      current: { number: 2, startsOn: today, settings: { baselineGrade: "V6", sessionsPerWeek: 4, weeks } },
+    })
+  }).pipe(Effect.scoped, Effect.provide(appLayers())),
+)
+
+it.live("prefills Setup with Undulating after an undulating plan stops", () =>
+  Effect.gen(function* () {
+    const client = yield* ClimberApi.Client
+    const today = dayAt(Date.now())
+    yield* client.StartTrainingPlan({ climberId, startsOn: today, baselineGrade: "V3", sessionsPerWeek: 2, type: "Undulating" })
+    yield* client.StopTrainingPlan({ climberId })
+
+    const { play } = yield* mountApp(isoOf(today))
+    yield* play.expect(HtmlLocator.role("radio", { name: /Undulating/ })).toBeChecked()
+    yield* play.expect(HtmlLocator.label("Hardest grade you send reliably", { exact: false })).toHaveValue("V3")
+    yield* play.expect(HtmlLocator.label("Gym sessions per week", { exact: false })).toHaveValue("2")
   }).pipe(Effect.scoped, Effect.provide(appLayers())),
 )
 
@@ -132,18 +158,18 @@ it.live("keeps content and feedback aligned across tab clicks, Back and Forward"
   return Effect.gen(function* () {
     const client = yield* ClimberApi.Client
     yield* client.StartTrainingPlan({ climberId, startsOn: dayAt(Date.now()), baselineGrade: "V4", sessionsPerWeek: 3 })
-    const { play, click, menu, section } = yield* mountApp()
+    const { play, click, account, section } = yield* mountApp()
     const check = (tab: string, content: RegExp) => Effect.gen(function* () {
       yield* section(tab)
       yield* play.expect(HtmlLocator.role("main")).toHaveText(content)
       yield* play.expect(HtmlLocator.role("alert")).toHaveCount(0)
-      yield* menu("Send feedback")
+      yield* account("Send feedback")
       yield* play.type(HtmlLocator.label("What would make Ascent better?"), "Test note")
       yield* click("Send")
       yield* play.expect(HtmlLocator.role("status")).toHaveText(/Filed as #42/)
       expect(sent.shift()).toEqual({ text: "Test note", tab })
       // Leave an error visible to check the next navigation clears it.
-      yield* menu("Send feedback")
+      yield* account("Send feedback")
       yield* click("Send")
       yield* play.expect(HtmlLocator.role("alert")).toHaveText("Write something first.")
     })
@@ -638,15 +664,22 @@ it.live("starting a planned 4x4 from Today opens the guided view", () =>
   }).pipe(Effect.scoped, Effect.provide(appLayers())),
 )
 
-it.live("keeps feedback and sign out in the ⋯ menu on every tab", () =>
+it.live("keeps feedback and sign out in the account menu on every tab", () =>
   Effect.gen(function* () {
-    const { play, click } = yield* mountApp()
-    const items = HtmlLocator.role("menuitem")
-    yield* click("More actions")
-    yield* play.expect(items).toHaveCount(2)
-    yield* play.expect(HtmlLocator.role("menuitem", { name: "Send feedback" })).toExist()
+    const { play, click, account } = yield* mountApp()
+    const avatar = HtmlLocator.role("button", { name: "Account: Sam Climber" })
+    yield* play.expect(avatar).toHaveText("S")
+    // With no session actions, there's no ⋯ menu.
+    yield* play.expect(HtmlLocator.role("button", { name: "More actions" })).toHaveCount(0)
+    yield* play.click(avatar)
+    const userMenu = HtmlLocator.role("menu")
+    yield* play.expect(userMenu).toHaveText(/Sam Climber/)
+    yield* play.expect(HtmlLocator.role("menuitem")).toHaveCount(2)
     yield* play.expect(HtmlLocator.role("menuitem", { name: "Sign out" })).toExist()
-    yield* play.click(HtmlLocator.role("menuitem", { name: "Send feedback" }))
+    // The avatar toggles its menu.
+    yield* play.click(avatar)
+    yield* play.expect(userMenu).toHaveCount(0)
+    yield* account("Send feedback")
     yield* play.expect(HtmlLocator.role("dialog", { name: "Send feedback" })).toExist()
     yield* click("Cancel")
     yield* play.expect(HtmlLocator.role("dialog", { name: "Send feedback" })).toHaveCount(0)
@@ -665,7 +698,7 @@ it.live("logs a different problem from the ⋯ menu in a sheet, then says what i
     yield* play.expect(HtmlLocator.role("button", { name: "Finish session" })).toHaveCount(0)
     yield* play.expect(HtmlLocator.role("button", { name: "Log a different problem" })).toHaveCount(0)
     yield* click("More actions")
-    for (const name of ["Log a different problem", "Finish session", "Delete session", "Send feedback", "Sign out"]) {
+    for (const name of ["Log a different problem", "Finish session", "Delete session"]) {
       yield* play.expect(HtmlLocator.role("menuitem", { name })).toExist()
     }
     yield* play.click(HtmlLocator.role("menuitem", { name: "Log a different problem" }))

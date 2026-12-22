@@ -10,7 +10,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult"
 import * as Schema from "effect/Schema"
 import { Command, Component, Route, Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { AlertDialog, Button, Menu } from "effect/ui/kit"
+import { AlertDialog, Avatar, Button, Menu } from "effect/ui/kit"
 import { AuthClient } from "./auth.ts"
 import { ClimbingUI } from "./Climbing.ts"
 import { Feedback } from "./Feedback.ts"
@@ -57,10 +57,12 @@ export const AppMessage = UiSchema.TaggedEnum({
   ConfirmedDelete: { sessionId: ClimbSessionId },
   SucceededDelete: { sessionId: ClimbSessionId },
   SucceededPlanChange: { notice: Schema.String },
-  ClickedSignOut: {},
   OpenedMenu: {},
   ClosedMenu: {},
   PickedMenuItem: { value: Schema.String },
+  OpenedUserMenu: {},
+  ClosedUserMenu: {},
+  PickedUserMenuItem: { value: Schema.String },
   ClosedLogSheet: {},
   RequestedCircuit: {},
   ClosedCircuitSheet: {},
@@ -96,6 +98,8 @@ export class SendSignOut extends Command.Service<SendSignOut>()("climb/SendSignO
 export const AppProps = Schema.Struct({
   route: AppRoute,
   climberId: ClimberId,
+  /** The signed-in account's display name, for the user menu. */
+  name: Schema.String,
   /** Names this page load's new sessions and problems, so ids are unique across reloads. */
   seed: Schema.String,
   /** Today's date in the climber's time zone, `YYYY-MM-DD`. */
@@ -114,6 +118,7 @@ export const AppModel = Schema.Struct({
   notice: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
   menuOpen: Schema.Boolean,
+  userMenuOpen: Schema.Boolean,
   /** On Log, the sheet for a problem outside the guided workout. */
   logSheet: Schema.Boolean,
   /** On Log, the sheet that finishes the session. */
@@ -134,7 +139,7 @@ const PHASE_BLURB = {
 } as const
 
 /** Every menu, sheet and dialog shut. */
-const closed = { menuOpen: false, logSheet: false, finishing: false, circuitSheet: false, feedbackOpen: false } as const
+const closed = { menuOpen: false, userMenuOpen: false, logSheet: false, finishing: false, circuitSheet: false, feedbackOpen: false } as const
 
 const failed = (failure: Parameters<typeof describeFailure>[0]) => AppMessage.FailedCommand({ reason: describeFailure(failure) })
 
@@ -177,24 +182,22 @@ const MENU_LABELS = {
   other: "Log a different problem",
   finish: "Finish session",
   delete: "Delete session",
-  feedback: "Send feedback",
-  signout: "Sign out",
 } as const
 type MenuValue = keyof typeof MENU_LABELS
 
-/** The page's actions: the open session's on Log, then feedback and sign out on every tab. */
+/** The open session's actions on Log, or the recap's; none elsewhere, so no ⋯ button. */
 const actionsMenu = (h: H, model: AppModel, guided: boolean) => {
   const onLog = model.tab === "Log" && model.session !== null
   const onRecap = model.tab !== "Log" && recapOf(model.route) !== null
   const session: ReadonlyArray<MenuValue> = onLog
     ? [...(guided ? ["circuit" as const, "other" as const] : []), "finish", "delete"]
     : onRecap ? ["delete"] : []
-  const always: ReadonlyArray<MenuValue> = ["feedback", "signout"]
+  if (session.length === 0) return null
   return Menu(h, {
     key: "actions",
     props: {
       open: model.menuOpen,
-      items: [...session, ...always].map((value) => ({ value, label: MENU_LABELS[value] })),
+      items: session.map((value) => ({ value, label: MENU_LABELS[value] })),
       align: "end",
     },
     onEmit: {
@@ -213,12 +216,56 @@ const actionsMenu = (h: H, model: AppModel, guided: boolean) => {
         menu.positioner(h.div.class("menu-positioner")).children(
           menu.popup(h.div.class("menu")).children(
             ...session.map(item),
-            session.length > 0 && menu.separator(h.div.class("menu-separator")),
-            ...always.map(item),
           ),
         ),
       )
     },
+  })
+}
+
+const USER_MENU_LABELS = { feedback: "Send feedback", signout: "Sign out" } as const
+type UserMenuValue = keyof typeof USER_MENU_LABELS
+
+/** The account's initial in a round avatar; picking it opens feedback and sign out. */
+const userMenu = (h: H, model: AppModel, name: string) => {
+  const values = Object.keys(USER_MENU_LABELS) as ReadonlyArray<UserMenuValue>
+  const initial = name.trim().charAt(0).toUpperCase() || "?"
+  return Menu(h, {
+    key: "user",
+    props: {
+      open: model.userMenuOpen,
+      items: values.map((value) => ({ value, label: USER_MENU_LABELS[value] })),
+      align: "end",
+    },
+    onEmit: {
+      RequestedOpen: () => AppMessage.OpenedUserMenu(),
+      RequestedClose: () => AppMessage.ClosedUserMenu(),
+      Picked: ({ value }) => AppMessage.PickedUserMenuItem({ value }),
+      Highlighted: () => undefined,
+      RequestedQuery: () => undefined,
+      Settled: () => undefined,
+    },
+    view: (menu) =>
+      h.div.class("user-menu").children(
+        menu.trigger({ element: h.button.class("avatar-btn").attr("aria-label", `Account: ${name}`) }).children(
+          Avatar(h, {
+            props: {},
+            view: (avatar) =>
+              avatar.root(h.span.class("avatar").attr("aria-hidden", "true")).children(
+                avatar.fallback(h.span)?.children(initial),
+              ),
+          }),
+        ),
+        menu.positioner(h.div.class("menu-positioner")).children(
+          menu.popup(h.div.class("menu")).children(
+            h.div.class("menu-label").children(name),
+            menu.separator(h.div.class("menu-separator")),
+            ...values.map((value) =>
+              menu.item({ element: h.div.class("menu-item"), value }).children(USER_MENU_LABELS[value]),
+            ),
+          ),
+        ),
+      ),
   })
 }
 
@@ -233,20 +280,20 @@ const todayView = (h: H, dashboard: Dashboard, today: string, model: AppModel) =
         ...open.map((s) =>
           h.div.key(s.sessionId).class("row spread").children(
             h.span(`Started ${new Date(s.startedAt).toLocaleString()}`),
-            Button(h, { onPress: AppMessage.ClickedResume({ sessionId: s.sessionId }) }).class("primary").children("Resume"),
-            deleteSession(h, s.sessionId),
+            h.div.class("row actions").children(
+              deleteSession(h, s.sessionId),
+              Button(h, { onPress: AppMessage.ClickedResume({ sessionId: s.sessionId }) }).class("primary").children("Resume"),
+            ),
           ),
         ),
       ),
-    plan === null
+    plan === null || plan.status === "Stopped"
       ? null
-      : plan.status === "Stopped"
-        ? h.div.class("card").children(h.p.class("muted").children("Your training plan is stopped."))
-        : week === undefined
-          ? h.div.class("card").children(
-              h.p(`Cycle ${plan.current.number} starts ${shortDay(plan.current.startsOn)}.`),
-            )
-          : weekCard(h, dashboard, plan.current, week),
+      : week === undefined
+        ? h.div.class("card").children(
+            h.p(`Your ${plan.current.settings._tag} plan starts ${shortDay(plan.current.startsOn)}.`),
+          )
+        : weekCard(h, dashboard, plan.current, week),
     Button(h, { onPress: AppMessage.ClickedStartSession({ plannedWorkout: null }) })
       .class("wide", !week && open.length === 0 && "primary").children("Start an unplanned session"),
     lastSession(h, dashboard),
@@ -291,7 +338,7 @@ const weekCard = (h: H, dashboard: Dashboard, cycle: Cycle, week: Week) => {
                   onPress: AppMessage.ClickedStartSession({
                     plannedWorkout: { cycle: cycle.number, week: week.week, slot: workout.slot },
                   }),
-                }).class("primary").children("Start"),
+                }).children(h.span.class("icon Play").attr("aria-hidden", "true"), "Start"),
         )
       }),
     ),
@@ -373,7 +420,13 @@ const progressView = (h: H, dashboard: Dashboard, model: AppModel) => {
                 `${s.summary.sends}/${s.summary.problems} sent · ${s.summary.hardestSend ?? "—"} · RPE ${s.rpe}`,
               ),
             ),
-            deleteSession(h, s.sessionId),
+            h.div.class("row actions").children(
+              deleteSession(h, s.sessionId),
+              Button(h, { onPress: AppMessage.ClickedSession({ sessionId: s.sessionId }) }).class("view-session").children(
+                "View session",
+                h.span.class("icon Chevron").attr("aria-hidden", "true"),
+              ),
+            ),
           ),
         ),
       ),
@@ -464,7 +517,6 @@ export const App = Html.component({
     ClickedSession: ($, { sessionId }) => $.evolve({ notice: null, error: null }).run(openRecap(sessionId)),
     ClickedDone: ($) => $.evolve({ notice: null, error: null }).run(navigate("Today")),
     SucceededPlanChange: ($, { notice }) => $.evolve({ notice, error: null }),
-    ClickedSignOut: ($) => $.run(SendSignOut.make({})),
     OpenedMenu: ($) => $.evolve({ menuOpen: true }),
     ClosedMenu: ($) => $.evolve({ menuOpen: false }),
     PickedMenuItem: ($, { value }) => {
@@ -478,6 +530,15 @@ export const App = Html.component({
           return next.evolve({ finishing: true })
         case "delete":
           return next.evolve({ confirming: $.model.tab === "Log" ? $.model.session : recapOf($.model.route) })
+        default:
+          return next
+      }
+    },
+    OpenedUserMenu: ($) => $.evolve({ userMenuOpen: true }),
+    ClosedUserMenu: ($) => $.evolve({ userMenuOpen: false }),
+    PickedUserMenuItem: ($, { value }) => {
+      const next = $.evolve({ userMenuOpen: false, notice: null, error: null })
+      switch (value as UserMenuValue) {
         case "feedback":
           return next.evolve({ feedbackOpen: true })
         case "signout":
@@ -503,7 +564,8 @@ export const App = Html.component({
       onFailure: () => h.p.attr("role", "alert").children("Couldn't load your data. Reload to try again."),
       onSuccess: ({ value }) => {
         const dashboard = Option.getOrNull(value.state)
-        if (dashboard === null || dashboard.plan === null) {
+        // No plan yet, or a stopped one: offer Setup, starting from the stopped plan's settings.
+        if (dashboard === null || dashboard.plan === null || dashboard.plan.status === "Stopped") {
           if (model.tab === "Log" && model.session !== null) return logView(h, model, h.props.seed, null)
           if (model.tab === "Progress" && recapOf(model.route) !== null) return recapView(h, model, dashboard)
           if (dashboard && model.tab === "Progress") return progressView(h, dashboard, model)
@@ -511,7 +573,9 @@ export const App = Html.component({
             return todayView(h, dashboard, h.props.today, model)
           }
           return h.div.class("stack").children(
-            Setup(h, { props: { climberId: h.props.climberId, today: h.props.today } }),
+            Setup(h, {
+              props: { climberId: h.props.climberId, today: h.props.today, last: dashboard?.plan?.current.settings ?? null },
+            }),
             Button(h, { onPress: AppMessage.ClickedStartSession({ plannedWorkout: null }) })
               .class("wide").children("Just log a session"),
           )
@@ -543,6 +607,7 @@ export const App = Html.component({
               .children(h.span.class("icon", tab).attr("aria-hidden", "true"), tab),
           ),
         ),
+        userMenu(h, model, h.props.name),
       ),
       h.header.class("header").children(
         h.h1(model.tab === "Log" ? "Session" : recapOf(model.route) !== null ? "Session recap" : model.tab),

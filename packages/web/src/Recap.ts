@@ -243,7 +243,7 @@ const nextLine = (impact: Extract<PlanImpact, { readonly cycle: Cycle }>): strin
         ? `Week done. Next week starts ${next.week.phase.toLowerCase()}.`
         : `Week done. Next week ${PHASE_NEXT[next.week.phase]}.`
     case "cycle":
-      return `Cycle done. Cycle ${next.number} starts ${shortDay(next.startsOn)}.`
+      return `Cycle done. The next cycle starts ${shortDay(next.startsOn)}.`
   }
 }
 
@@ -266,7 +266,7 @@ const hero = (h: H, session: Finished, impact: PlanImpact, best: Grade | null) =
   const title = workout !== undefined
     ? workoutTitle(workout.type)
     : impact.kind === "past"
-      ? `Cycle ${impact.cycle}, week ${impact.week}`
+      ? `A past cycle, week ${impact.week}`
       : "Unplanned session"
   const date = shortDate(localToday(new Date(session.finishedAt)))
   return h.section.class("card recap-hero", phase !== undefined && phaseClass(phase)).attr("aria-label", "Session summary").children(
@@ -350,7 +350,7 @@ const planCard = (h: H, impact: PlanImpact) => {
   if (impact.kind === "past") {
     return h.section.class("card stack").attr("aria-label", "Your plan").children(
       h.h2("Your plan"),
-      h.p.class("muted").children(`Cycle ${impact.cycle}, week ${impact.week}. That cycle is over.`),
+      h.p.class("muted").children(`Week ${impact.week} of an earlier cycle. That cycle is over.`),
     )
   }
   const { cycle, week, done, thisSlot } = impact
@@ -361,7 +361,7 @@ const planCard = (h: H, impact: PlanImpact) => {
     h.div.class("plan-head").children(
       h.div.class("row spread").children(
         h.div.children(
-          h.span.class("eyebrow").children(`Cycle ${cycle.number}`),
+          h.span.class("eyebrow").children(cycle.settings._tag),
           h.h2(`Week ${week.week} of ${cycle.weeks.length}`),
         ),
         phaseBadge(h, week.phase),
