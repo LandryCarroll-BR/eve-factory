@@ -50,7 +50,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
   ClickedTab: { tab: Tab },
   ClickedStartSession: { plannedWorkout: Schema.NullOr(PlannedWorkout) },
-  SucceededStartSession: { sessionId: ClimbSessionId },
+  SucceededStartSession: { sessionId: ClimbSessionId, plannedWorkout: Schema.NullOr(PlannedWorkout) },
   ClickedResume: { sessionId: ClimbSessionId },
   FinishedSession: { sessionId: ClimbSessionId },
   ClickedSession: { sessionId: ClimbSessionId },
@@ -147,6 +147,11 @@ export const AppModel = Schema.Struct({
   tab: Tab,
   /** The session open on the Log tab. */
   session: Schema.NullOr(ClimbSessionId),
+  /**
+   * The planned workout of the session this page just started, until the
+   * dashboard lists that session, so Log opens on the guided view.
+   */
+  starting: Schema.NullOr(Schema.Struct({ sessionId: ClimbSessionId, plannedWorkout: PlannedWorkout })),
   confirming: Schema.NullOr(ClimbSessionId),
   /** How many sessions this page has started, for the next session id. */
   started: Schema.Int,
@@ -484,6 +489,7 @@ export const App = Html.component({
     route: props.route,
     tab: section(props.route),
     session: null,
+    starting: null,
     confirming: null,
     started: 0,
     error: null,
@@ -519,6 +525,7 @@ export const App = Html.component({
       const exitRecap = !exitLog && recapOf($.model.route) === sessionId
       const next = $.evolve({
         session: active ? null : $.model.session,
+        starting: active ? null : $.model.starting,
         tab: exitLog ? "Today" : $.model.tab,
         error: null,
       }).run(showNotice("Session deleted.")).run(DeleteSessionVideos.make({ sessionId }).pipe(Command.asNoop))
@@ -531,19 +538,26 @@ export const App = Html.component({
           input: { sessionId, climberId: $.props.climberId, plannedWorkout },
         }).pipe(
           Command.match({
-            onSuccess: () => AppMessage.SucceededStartSession({ sessionId }),
+            onSuccess: () => AppMessage.SucceededStartSession({ sessionId, plannedWorkout }),
             onFailure: failed,
           }),
         ),
       )
     },
-    SucceededStartSession: ($, { sessionId }) =>
-      $.evolve({ session: sessionId, tab: "Log", confirming: null, ...closed, error: null }),
+    SucceededStartSession: ($, { sessionId, plannedWorkout }) =>
+      $.evolve({
+        session: sessionId,
+        starting: plannedWorkout === null ? null : { sessionId, plannedWorkout },
+        tab: "Log",
+        confirming: null,
+        ...closed,
+        error: null,
+      }),
     ClickedResume: ($, { sessionId }) =>
-      $.evolve({ session: sessionId, tab: "Log", confirming: null, ...closed, error: null }),
+      $.evolve({ session: sessionId, starting: null, tab: "Log", confirming: null, ...closed, error: null }),
     // The recap is the end of a session, like the end of a run.
     FinishedSession: ($, { sessionId }) =>
-      $.evolve({ session: null, tab: "Progress", confirming: null, ...closed, error: null })
+      $.evolve({ session: null, starting: null, tab: "Progress", confirming: null, ...closed, error: null })
         .run(openRecap(sessionId)),
     ClickedSession: ($, { sessionId }) => $.evolve({ error: null }).run(openRecap(sessionId)),
     ClickedDone: ($) => $.evolve({ error: null }).run(navigate("Today")),
@@ -589,7 +603,7 @@ export const App = Html.component({
   },
   view: (h, model) => {
     const dashboardNow = Option.getOrNull(Option.flatMap(AsyncResult.value(h.queries.dashboard), (s) => s.state))
-    const guided = model.session !== null && dashboardNow !== null && plannedSession(dashboardNow, model.session) !== null
+    const guided = model.session !== null && dashboardNow !== null && plannedSession(dashboardNow, model.session, model.starting) !== null
     const tabs = (["Today", "Log", "Plan", "Progress"] as const).filter((tab) => tab !== "Log" || model.session !== null)
     const content = AsyncResult.match(h.queries.dashboard, {
       onInitial: () => h.p.class("muted").children("Loading…"),
@@ -616,7 +630,7 @@ export const App = Html.component({
           case "Today":
             return todayView(h, dashboard, h.props.today, model)
           case "Log":
-            return logView(h, model, h.props.seed, model.session === null ? null : plannedSession(dashboard, model.session))
+            return logView(h, model, h.props.seed, model.session === null ? null : plannedSession(dashboard, model.session, model.starting))
           case "Plan":
             return Plan(h, {
               key: `${dashboard.plan.current.number}`,
@@ -703,9 +717,22 @@ const tabBar = (h: H, model: AppModel, tabs: ReadonlyArray<Tab>) =>
       ),
   })
 
-/** The planned workout an open session carries out, if it is in the running cycle. */
-const plannedSession = (dashboard: Dashboard, sessionId: ClimbSessionId): PlannedSession | null => {
-  const planned = dashboard.openSessions.find((s) => s.sessionId === sessionId)?.plannedWorkout
+/**
+ * The planned workout an open session carries out, if it is in the running
+ * cycle. A session this page just started may not be on the dashboard yet:
+ * `starting` stands in for it until it is.
+ */
+const plannedSession = (
+  dashboard: Dashboard,
+  sessionId: ClimbSessionId,
+  starting: AppModel["starting"],
+): PlannedSession | null => {
+  const open = dashboard.openSessions.find((s) => s.sessionId === sessionId)
+  const planned = open !== undefined
+    ? open.plannedWorkout
+    : starting?.sessionId === sessionId
+    ? starting.plannedWorkout
+    : null
   const cycle = dashboard.plan?.current
   if (planned == null || cycle === undefined || cycle.number !== planned.cycle) return null
   const week = cycle.weeks.find((w) => w.week === planned.week)
