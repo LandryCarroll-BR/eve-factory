@@ -712,14 +712,16 @@ it.live("starting a planned 4x4 from Today opens the guided view", () =>
     const now = new Date()
     yield* client.StartTrainingPlan({ climberId, startsOn: dayAt(now.getTime()), baselineGrade: "V6", sessionsPerWeek: 4 })
     const { play } = yield* mountApp(now.toISOString().slice(0, 10))
+    const before = play.root.frames().length
     yield* play.click(Locator.inside(HtmlLocator.role("listitem", { name: "Session 1" }), HtmlLocator.role("button", { name: "Start" })))
     yield* play.expect(HtmlLocator.role("heading", { name: "Session" })).toExist()
     yield* play.expect(HtmlLocator.role("heading", { name: "4x4s" })).toExist()
     yield* play.expect(HtmlLocator.role("heading", { name: "Round 1/4" })).toExist()
-    // The Log screen mounts before the dashboard knows the planned workout: its grades still follow the plan.
     yield* play.expect(HtmlLocator.role("listitem", { name: "Problem 1" })).toHaveText(/V3/)
     yield* play.expect(HtmlLocator.role("listitem", { name: "Problem 4" })).toHaveText(/V4/)
-    yield* play.expect(HtmlLocator.role("heading", { name: "Log a problem" })).toHaveCount(0)
+    // The Log screen opens before the dashboard lists the new session: the
+    // guided view shows from its first frame, never the generic form (#59).
+    expect(play.root.frames().slice(before).filter((frame) => frame.includes("Log a problem"))).toEqual([])
   }).pipe(Effect.scoped, Effect.provide(appLayers())),
 )
 
