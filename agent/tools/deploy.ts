@@ -36,7 +36,7 @@ type Refused = { readonly deployed: false; readonly reason: string }
 
 export default defineWorkflowTool({
   description:
-    "Deploy Climb Log to production: main, or a factory/* branch to try it before merging. Use it only when a person asks for a deploy. It checks that CI is green on the commit, asks the person to approve that exact commit, runs the deploy workflow in GitHub Actions and waits for it (up to 30 minutes). Returns whether it deployed, the workflow run's URL and the app's URL.",
+    "Deploy Ascent to production: main, or a factory/* branch to try it before merging. Use it only when a person asks for a deploy. It checks that CI is green on the commit, asks the person to approve that exact commit, runs the deploy workflow in GitHub Actions and waits for it (up to 30 minutes). Returns whether it deployed, the workflow run's URL and the app's URL.",
   inputSchema: z.object({
     ref: z.string().default("main").describe("The branch to deploy: `main` (the default) or a `factory/*` branch."),
   }),

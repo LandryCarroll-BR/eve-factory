@@ -1,5 +1,5 @@
 ---
-description: Use when a change adds or alters domain behaviour in packages/domain, such as a new field, command, rejection, event, view, policy or Api member of Climb Log.
+description: Use when a change adds or alters domain behaviour in packages/domain, such as a new field, command, rejection, event, view, policy or Api member of Ascent.
 ---
 
 # Add or change domain behaviour

@@ -243,8 +243,18 @@ button:enabled:active { filter: brightness(.93); }
   font-size: inherit;
   text-align: right;
 }
-.counts > span { display: inline-flex; align-items: center; gap: 2px; color: var(--phase); }
-.counts > span + span::before { content: " · "; color: var(--muted); }
+/* Phase lengths as a row of small badges: icon and weeks, each in its phase's color. */
+.counts { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; vertical-align: middle; }
+.counts > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: .85rem;
+  color: var(--phase);
+  background: color-mix(in srgb, var(--phase) 12%, var(--surface));
+}
 .prop-foot { padding: 12px var(--pad); font-size: .88rem; }
 .prop-foot .muted { font-size: .85rem; }
 .prop-foot .link { min-height: 32px; padding-inline: 0; }

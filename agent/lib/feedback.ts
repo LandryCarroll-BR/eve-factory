@@ -49,7 +49,7 @@ export const feedbackIssue = (feedback: Feedback) => {
   const where = feedback.tab === null ? "" : ` on the ${feedback.tab} tab`
   return {
     title: `Feedback: ${summary}`,
-    body: `The climber sent this from Climb Log${where}:\n\n${quoted}\n\nFiled by the in-app feedback form. The factory picks it up unattended: it opens a draft PR, or comments here if it needs more.\n\n${FEEDBACK_MARKER}`,
+    body: `The climber sent this from Ascent${where}:\n\n${quoted}\n\nFiled by the in-app feedback form. The factory picks it up unattended: it opens a draft PR, or comments here if it needs more.\n\n${FEEDBACK_MARKER}`,
     labels: [...FEEDBACK_LABELS],
   }
 }

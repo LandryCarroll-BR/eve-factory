@@ -1,7 +1,7 @@
 name: Deploy
 
-# Deploys Climb Log (alchemy.run.ts) to stage prod, at
-# https://climb-log.carroll-landry.workers.dev (stages.ts). It runs:
+# Deploys Ascent (alchemy.run.ts) to stage prod, at
+# https://ascent.carroll-landry.workers.dev (stages.ts). It runs:
 # - on its own when CI passes on a commit pushed to main (a merged PR), and
 #   deploys that commit;
 # - when the factory's `deploy` tool (agent/tools/deploy.ts) dispatches it as
@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: production
-      url: https://climb-log.carroll-landry.workers.dev
+      url: https://ascent.carroll-landry.workers.dev
     timeout-minutes: 25
     env:
       CI: "true"
@@ -64,8 +64,8 @@ jobs:
       - name: Summary
         run: |
           {
-            echo "### Climb Log deployed to prod"
+            echo "### Ascent deployed to prod"
             echo
-            echo "- App: https://climb-log.carroll-landry.workers.dev"
+            echo "- App: https://ascent.carroll-landry.workers.dev"
             echo "- Commit: \`$(git rev-parse --short HEAD)\`"
           } >> "$GITHUB_STEP_SUMMARY"

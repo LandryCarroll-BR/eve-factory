@@ -1,7 +1,7 @@
 name: Preview
 
-# A preview of Climb Log for each pull request to main: stage `pr-<N>`, its own
-# Workers and its own empty data, at https://climb-log-pr-<N>.carroll-landry.workers.dev
+# A preview of Ascent for each pull request to main: stage `pr-<N>`, its own
+# Workers and its own empty data, at https://ascent-pr-<N>.carroll-landry.workers.dev
 # (stages.ts). Every push to the PR redeploys it, and closing the PR destroys
 # it. The URL shows on the PR as "View deployment" and in a comment this
 # workflow keeps up to date. State is in the account's Cloudflare state store.

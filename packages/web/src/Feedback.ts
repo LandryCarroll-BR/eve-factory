@@ -117,7 +117,7 @@ export const Feedback = Html.component({
                   dialog.title(h.h2).children("Send feedback"),
                   h.form.class("stack").on("submit", FeedbackMessage.SubmittedFeedback()).children(
                   h.label.children(
-                    "What would make Climb Log better?",
+                    "What would make Ascent better?",
                     h.textarea
                       .attr("rows", "4")
                       .attr("maxlength", String(MAX_FEEDBACK_LENGTH))

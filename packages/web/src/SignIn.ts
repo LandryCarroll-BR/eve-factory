@@ -79,7 +79,7 @@ export const SignIn = Html.component({
     return h.main.class("signin").children(
       h.form.class("card stack").on("submit", SignInMessage.SubmittedSignIn()).children(
         h.div.class("landscape").attr("aria-hidden", "true"),
-        h.h1.class("brand").children("Climb Log"),
+        h.h1.class("brand").children("Ascent"),
         h.p.class("muted").children(text.title),
         signingUp &&
           h.label.children(

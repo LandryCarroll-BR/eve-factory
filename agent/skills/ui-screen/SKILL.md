@@ -1,5 +1,5 @@
 ---
-description: Use when a change touches the Climb Log web app in packages/web, such as a screen, tab, form or what the app shows from a view.
+description: Use when a change touches the Ascent web app in packages/web, such as a screen, tab, form or what the app shows from a view.
 ---
 
 # Change the web app

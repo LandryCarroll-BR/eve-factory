@@ -534,7 +534,7 @@ export const App = Html.component({
     })
     return h.div.children(
       h.div.class("topbar").children(
-        h.div.class("brand").children("Climb Log"),
+        h.div.class("brand").children("Ascent"),
         h.nav.class("tabs").attr("aria-label", "Sections").children(
           ...tabs.map((tab) =>
             Button(h, { onPress: AppMessage.ClickedTab({ tab }) })
